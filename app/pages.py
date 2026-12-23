@@ -632,7 +632,7 @@ function renderLb() {
   document.getElementById('lb-open').href = it.url;
   document.getElementById('lb-note').textContent =
     (it.kind === 'redgifs' && !it.local)
-      ? '⚠️ redgifs embeds are blocked in your region and this one isn\'t downloaded — run “Scan local files” after your next JDownloader batch.'
+      ? '⚠️ redgifs embeds are blocked in your region and this one isn\u2019t downloaded — run “Scan local files” after your next JDownloader batch.'
       : '';
   document.getElementById('lb-fav').textContent = it.fav ? '★' : '☆';
   document.getElementById('lb-fav').classList.toggle('on', !!it.fav);
