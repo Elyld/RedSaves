@@ -612,23 +612,38 @@ function playerHTML(it) {
     return '<img src="' + it.src + '" style="max-width:100%;max-height:100%">';
   return '<p class="dim">No inline player for this link.</p>';
 }
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+  c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function metaBits(it) {
+  const bits = [];
+  if (it.author)
+    bits.push('<a class="mlink" href="/media?author=' + encodeURIComponent(it.author)
+      + '" title="Show everything from this poster">' + esc(it.author) + '</a>');
+  if (it.creator && it.creator !== it.author) bits.push('@' + esc(it.creator));
+  if (it.sub)
+    bits.push('<a class="mlink" href="/media?subreddit=' + encodeURIComponent(it.sub)
+      + '" title="Show everything from this subreddit">r/' + esc(it.sub) + '</a>');
+  if (it.score) bits.push('▲ ' + esc(it.score));
+  if (it.views) bits.push('👁 ' + fmtNum(it.views));
+  if (it.likes) bits.push('♥ ' + fmtNum(it.likes));
+  if (it.ratio) bits.push(Math.round(it.ratio * 100) + '% upvoted');
+  if (it.flair) bits.push('🏷️ ' + esc(it.flair));
+  if (it.jd && it.jd !== 'done') bits.push('JD: ' + esc(it.jd));
+  if (it.duration) bits.push(fmtDur(it.duration));
+  return bits.join(' · ');
+}
+function tagBits(it) {
+  if (!it.tags) return '';
+  return it.tags.split(', ').slice(0, 8).map(t =>
+    '<a class="mlink taglink" href="/media?tag=' + encodeURIComponent(t) + '">#' + esc(t) + '</a>'
+  ).join(' ');
+}
 function renderLb() {
   const it = MEDIA[lbIndex];
   document.getElementById('lb-player').innerHTML = playerHTML(it);
   document.getElementById('lb-title').textContent = it.title;
-  const bits = [];
-  if (it.author) bits.push(it.author);
-  if (it.creator && it.creator !== it.author) bits.push('@' + it.creator);
-  if (it.sub) bits.push('r/' + it.sub);
-  if (it.score) bits.push('▲ ' + it.score);
-  if (it.views) bits.push('👁 ' + fmtNum(it.views));
-  if (it.likes) bits.push('♥ ' + fmtNum(it.likes));
-  if (it.ratio) bits.push(Math.round(it.ratio * 100) + '% upvoted');
-  if (it.flair) bits.push('🏷️ ' + it.flair);
-  if (it.jd && it.jd !== 'done') bits.push('JD: ' + it.jd);
-  if (it.duration) bits.push(fmtDur(it.duration));
-  document.getElementById('lb-sub').textContent = bits.join(' · ');
-  document.getElementById('lb-tags').textContent = it.tags ? '#' + it.tags.split(', ').slice(0, 8).join(' #') : '';
+  document.getElementById('lb-sub').innerHTML = metaBits(it);
+  document.getElementById('lb-tags').innerHTML = tagBits(it);
   document.getElementById('lb-open').href = it.url;
   document.getElementById('lb-note').textContent =
     (it.kind === 'redgifs' && !it.local)
@@ -724,15 +739,7 @@ function shufItem(id) {
 function shufRender(it) {
   document.getElementById('shuf-player').innerHTML = playerHTML(it);
   document.getElementById('shuf-title').textContent = it.title;
-  const bits = [];
-  if (it.author) bits.push(it.author);
-  if (it.creator && it.creator !== it.author) bits.push('@' + it.creator);
-  if (it.sub) bits.push('r/' + it.sub);
-  if (it.score) bits.push('▲ ' + it.score);
-  if (it.views) bits.push('👁 ' + fmtNum(it.views));
-  if (it.likes) bits.push('♥ ' + fmtNum(it.likes));
-  if (it.duration) bits.push(fmtDur(it.duration));
-  document.getElementById('shuf-sub').textContent = bits.join(' · ');
+  document.getElementById('shuf-sub').innerHTML = metaBits(it);
   document.getElementById('shuf-open').href = it.url;
   const fb = document.getElementById('shuf-fav');
   fb.textContent = it.fav ? '★' : '☆';
@@ -861,6 +868,18 @@ def _preset_chips(kind="all", local=0, fav=0, min_dur=0, days=0) -> str:
     return "".join(out)
 
 
+def _tag_chips(top_tags=(), current="") -> str:
+    """Most common tags as one-click filter chips."""
+    from urllib.parse import quote_plus
+
+    out = []
+    for name, count in top_tags:
+        on = " on" if current and current.lower() == str(name).lower() else ""
+        out.append(f'<a class="chip tag{on}" href="/media?tag={quote_plus(str(name))}">'
+                   f'{esc(name)} <span class="tagn">{count}</span></a>')
+    return "".join(out)
+
+
 def _pagination(page, pages, q, author, subreddit, creator, fav, hide_dead,
                 sort, kind, tag="", local=0, min_dur=0, days=0):
     if pages <= 1:
@@ -901,7 +920,7 @@ def _pagination(page, pages, q, author, subreddit, creator, fav, hide_dead,
 def media_page(links, q="", author="", subreddit="", creator="", fav=0,
                hide_dead=0, sort="new", authors=(), subs=(), creators=(),
                kind="all", page=1, pages=1, total=0,
-               tag="", local=0, min_dur=0, days=0,
+               tag="", local=0, min_dur=0, days=0, top_tags=(),
                enrich=None, linkcheck=None, filescan=None, jdsync=None,
                playlists=(), dupe_count=0, dead_count=0) -> str:
     """Media center: filterable video grid + lightbox player."""
@@ -1034,6 +1053,7 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
   <button type="button" class="btn shufflebig" id="mshuffle">🔀 Shuffle everything</button>
 </div>
 <div class="presetchips">{''.join(_preset_chips(kind, local, fav, min_dur, days))}</div>
+<div class="presetchips tagchips">{_tag_chips(top_tags, tag)}</div>
 <form method="get" action="/media" class="mediabar" id="mediafilters">
   <input type="search" name="q" value="{esc(q)}" placeholder="Search title, author…">
   <select name="author">{opts(authors, author, "All posters")}</select>

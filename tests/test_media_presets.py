@@ -12,6 +12,7 @@ from unittest.mock import Mock
 from fastapi.testclient import TestClient
 
 import app.scanner as scanner
+from app import stats as stats_mod
 from app.main import app
 from app.models import Link
 
@@ -165,3 +166,60 @@ def test_link_check_stores_tags_and_duration(fresh_db, monkeypatch):
         assert row.creator == "creator1"
     finally:
         session.close()
+
+
+# --- top tag chips + clickable poster/subreddit in the player ----------------
+def test_top_tags_counts_and_folds_case(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        _link(session, "https://v.redd.it/a/x.mp4", tags="Amateur, Teen")
+        _link(session, "https://v.redd.it/b/x.mp4", tags="amateur, Solo")
+        _link(session, "https://v.redd.it/c/x.mp4", tags="Solo")
+    finally:
+        session.close()
+
+    stats_mod._TAG_CACHE.update(at=0.0, rows=[])
+    session = fresh_db.get_session()
+    try:
+        counts = dict(stats_mod.top_tags(session, limit=10))
+    finally:
+        session.close()
+    assert counts["Amateur"] == 2
+    assert counts["Solo"] == 2
+    assert counts["Teen"] == 1
+
+
+def test_tag_chips_render_with_counts(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        _link(session, "https://v.redd.it/a/x.mp4", tags="Amateur, Teen")
+        _link(session, "https://v.redd.it/b/x.mp4", tags="Amateur")
+    finally:
+        session.close()
+
+    stats_mod._TAG_CACHE.update(at=0.0, rows=[])
+    with TestClient(app) as client:
+        html = client.get("/media").text
+    assert "tagchips" in html
+    assert 'href="/media?tag=Amateur"' in html
+    assert "tagn" in html
+
+
+def test_player_links_poster_subreddit_and_tags(fresh_db):
+    session = fresh_db.get_session()
+    when = datetime.now()
+    try:
+        session.add(Link(url="https://v.redd.it/a/x.mp4", post_title="t",
+                         post_permalink="", status="sent", sent_at=when,
+                         found_at=when, author="someposter", subreddit="somesub",
+                         tags="Amateur, Teen"))
+        session.commit()
+    finally:
+        session.close()
+
+    with TestClient(app) as client:
+        html = client.get("/media").text
+    # the player renders the poster, subreddit and each tag as filter links
+    assert "function metaBits" in html and "function tagBits" in html
+    assert "/media?author=" in html and "/media?subreddit=" in html
+    assert "/media?tag=" in html

@@ -218,6 +218,14 @@ h2 { margin-top: 1.8rem; border-bottom: 1px solid var(--line); padding-bottom: 0
   border-color: var(--accent); color: var(--text); background: var(--panel-2);
   box-shadow: 0 0 0 1px var(--accent-glow);
 }
+.presetchips.tagchips .chip { border-style: dashed; }
+.presetchips .chip .tagn { color: var(--dim); opacity: 0.7; font-size: 0.75rem; margin-left: 0.25rem; }
+
+/* clickable poster / subreddit / tag inside the player */
+a.mlink { color: var(--accent-soft); text-decoration: none; border-bottom: 1px solid transparent; }
+a.mlink:hover { border-bottom-color: var(--accent-soft); }
+a.taglink { color: var(--dim); }
+a.taglink:hover { color: var(--accent-soft); }
 
 /* media kind segmented control */
 .kindseg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }

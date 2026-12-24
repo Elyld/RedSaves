@@ -3,11 +3,41 @@ and links-per-week over the last 8 weeks. All counts use status='sent' links."""
 
 from __future__ import annotations
 
+import time
+from collections import Counter
 from datetime import datetime, timedelta
 
 from sqlalchemy import func
 
 from app.models import Link
+
+# Tag totals are a full-table scan (tags live as comma-separated text, so SQL
+# can't group them), and they barely change between requests. Cache the sorted
+# list briefly and slice per call.
+_TAG_CACHE: dict = {"at": 0.0, "rows": []}
+
+
+def top_tags(session, limit: int = 12, ttl: float = 300.0) -> list[tuple[str, int]]:
+    """Most common tags as (tag, count), case-insensitively folded."""
+    now = time.time()
+    if _TAG_CACHE["rows"] and now - _TAG_CACHE["at"] < ttl:
+        return _TAG_CACHE["rows"][:limit]
+
+    counts: Counter = Counter()
+    spelling: dict = {}
+    for (raw,) in (session.query(Link.tags)
+                   .filter(Link.tags.isnot(None), Link.tags != "").all()):
+        for tag in (raw or "").split(","):
+            tag = tag.strip()
+            if not tag:
+                continue
+            key = tag.lower()
+            counts[key] += 1
+            spelling.setdefault(key, tag)
+
+    rows = [(spelling[key], n) for key, n in counts.most_common()]
+    _TAG_CACHE.update(at=now, rows=rows)
+    return rows[:limit]
 
 
 def top_subreddits(session, limit: int = 10) -> list[tuple[str, int]]:
