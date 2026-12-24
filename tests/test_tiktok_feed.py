@@ -67,3 +67,104 @@ def test_feed_css_is_scroll_snap_fullscreen():
     assert ".shuf-slide iframe { pointer-events: none; }" in css
     # no leftover merge-conflict marker at the end of the file
     assert ">>>>>>>" not in css
+
+
+def test_feed_double_tap_stars_and_hold_is_2x(fresh_db):
+    html = _media_html()
+    # double tap stars only (never un-stars), cancels the pending pause
+    assert "shufStarBurst" in html
+    assert "if (!it.fav) toggleFav(id)" in html
+    assert "clearTimeout(shufTapTimer)" in html
+    # long-press: 2x while held, back to 1x on release
+    assert "v.playbackRate = 2" in html
+    assert "v.playbackRate = 1" in html
+    assert 'id="shuf-rate"' in html
+    # single tap pause/resume survives, delayed so double tap can win
+    assert "}, 280);" in html
+
+
+def test_feed_progress_bar_seeks(fresh_db):
+    html = _media_html()
+    assert 'id="shuf-progress"' in html
+    assert 'id="shuf-progress-fill"' in html
+    # tap/drag scrubbing sets currentTime from the pointer position
+    assert "v.currentTime = ratio * v.duration" in html
+    assert "setPointerCapture" in html
+    assert "shufScrubbing" in html
+    css = CSS.read_text(encoding="utf-8")
+    assert ".shuf-progress" in css
+    assert "touch-action: none" in css
+
+
+def test_feed_swipe_right_more_like_this(fresh_db):
+    html = _media_html()
+    assert "shufMoreLikeThis" in html
+    # reuses the existing shuffle endpoint filtered by author/subreddit,
+    # inserts next in the deck, no new write path
+    assert "'/api/media/shuffle?' + key + '='" in html
+    assert "shufInsertNext" in html
+    # horizontal gesture must not fight native vertical scroll-snap
+    css = CSS.read_text(encoding="utf-8")
+    assert "touch-action: pan-y" in css
+
+
+def test_feed_ambient_blur_backdrop(fresh_db):
+    html = _media_html()
+    assert "shufBackdrop" in html
+    assert "shuf-bg" in html
+    assert "shufSyncBackdrop" in html
+    css = CSS.read_text(encoding="utf-8")
+    assert "filter: blur(28px)" in css
+
+
+def test_item_api_carries_thumbnail_for_backdrop(fresh_db):
+    from app.database import get_session
+    from app.models import Link
+
+    session = get_session()
+    link = Link(url="https://www.reddit.com/r/x/comments/1/t/",
+                author="poster", subreddit="x",
+                thumbnail="https://example.com/t.jpg")
+    session.add(link)
+    session.commit()
+    lid = link.id
+    session.close()
+    with TestClient(app) as client:
+        body = client.get(f"/api/media/item/{lid}").json()
+    assert body["thumbnail"] == "https://example.com/t.jpg"
+    assert body["author"] == "poster" and body["sub"] == "x"
+
+
+def test_feed_item_fetch_failures_not_cached_or_blank_forever(fresh_db):
+    html = _media_html()
+    # non-OK responses reject instead of caching a 404 body as an item
+    assert "if (!r.ok) throw new Error" in html
+    # render failure resets the flag so a later activation retries
+    assert html.count("delete slide.dataset.rendered") >= 1
+    assert "Could not load this item" in html
+    # open-original never points at "undefined"
+    assert "it.url || '#'" in html
+
+
+def test_feed_prunes_old_slides_and_preloads_metadata_ahead(fresh_db):
+    html = _media_html()
+    # deck/DOM stay bounded: slides >100 behind are pruned, count offset kept
+    assert "shufPrune" in html
+    assert "shufDeck.splice(0, removed)" in html
+    assert "shufPruned + shufPos" in html
+    # only the current slide preloads the whole file
+    assert "v.preload = pos === shufPos ? 'auto' : 'metadata'" in html
+
+
+def test_feed_untitled_fallback_and_title_clamp(fresh_db):
+    html = _media_html()
+    # raw-URL titles are replaced with a short sub/author/Untitled fallback
+    assert "'Untitled'" in html
+    css = CSS.read_text(encoding="utf-8")
+    assert "-webkit-line-clamp: 2" in css
+
+
+def test_readme_notes_redgifs_feed_limits():
+    readme = (CSS.parent.parent.parent.parent / "README.md").read_text(
+        encoding="utf-8")
+    assert "redgifs iframe slides have no embed" in readme
