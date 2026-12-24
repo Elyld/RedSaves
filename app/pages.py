@@ -775,9 +775,14 @@ function shufBackdrop(it) {
   // ambient blur: a blurred, scaled copy fills the letterbox bars
   if (it.kind === 'image')
     return '<img class="shuf-bg" src="' + it.src + '" alt="" aria-hidden="true">';
-  if (it.kind === 'video')
-    return '<video class="shuf-bg" src="' + it.src + '" muted loop playsinline '
-      + 'preload="metadata" aria-hidden="true" tabindex="-1"></video>';
+  if (it.kind === 'video') {
+    // never a second <video> for the same file: playing it would download
+    // the whole clip again. Thumbnail if we have one, else a canvas that
+    // gets one frame painted from the main element (already downloading).
+    if (it.thumbnail)
+      return '<img class="shuf-bg" src="' + esc(it.thumbnail) + '" alt="" aria-hidden="true">';
+    return '<canvas class="shuf-bg" aria-hidden="true"></canvas>';
+  }
   if (it.thumbnail)
     return '<img class="shuf-bg" src="' + esc(it.thumbnail) + '" alt="" aria-hidden="true">';
   return '';
@@ -803,12 +808,18 @@ function shufProgress(v) {
     fmtDur(v.currentTime) + ' / ' + fmtDur(v.duration);
 }
 function shufSyncBackdrop(slide, v) {
-  const bg = slide ? slide.querySelector('video.shuf-bg') : null;
-  if (!bg || !v) return;
-  if (Math.abs(bg.currentTime - v.currentTime) > 0.6) {
-    try { bg.currentTime = v.currentTime; } catch (err) {}
-  }
-  if (v.paused) bg.pause(); else bg.play().catch(() => {});
+  // paint one frame from the main video onto the backdrop canvas; a
+  // static ambient frame is enough and costs no extra download
+  const bg = slide ? slide.querySelector('canvas.shuf-bg') : null;
+  if (!bg || !v || bg.dataset.painted) return;
+  if (!v.videoWidth || v.currentTime < 0.3) return;
+  const scale = Math.min(1, 320 / v.videoWidth);
+  bg.width = Math.max(2, Math.round(v.videoWidth * scale));
+  bg.height = Math.max(2, Math.round(v.videoHeight * scale));
+  try {
+    bg.getContext('2d').drawImage(v, 0, 0, bg.width, bg.height);
+    bg.dataset.painted = '1';
+  } catch (err) {}
 }
 function shufRenderSlide(pos) {
   const slide = shufSlideEl(pos);
@@ -860,7 +871,7 @@ function shufExtend() {
   shufDeck = shufDeck.concat(shufShuffle(shufBase.slice()));
   shufBuildSlides(from, shufDeck.length);
 }
-function shufPrune(pos) {
+function shufPrune(pos, adjustScroll) {
   // drop slides >100 behind from deck and DOM; returns the shifted pos
   const keepFrom = pos - 100;
   if (keepFrom <= 0) return pos;
@@ -876,7 +887,7 @@ function shufPrune(pos) {
   shufDeck.splice(0, removed);
   shufPruned += removed;
   feed.querySelectorAll('.shuf-slide').forEach((s, idx) => { s.dataset.pos = idx; });
-  feed.scrollTop -= removed * feed.clientHeight;
+  if (adjustScroll !== false) feed.scrollTop -= removed * feed.clientHeight;
   return pos - removed;
 }
 function shufActivate(pos) {
@@ -918,15 +929,19 @@ function shufActivate(pos) {
 function shufGo(pos) {
   if (pos < 0) pos = 0;
   while (pos >= shufDeck.length) shufExtend();
+  // prune before scrolling, without scroll compensation: on a far jump
+  // the viewport is not at the target yet, so compensating would clamp
+  // scrollTop to 0 and activate the wrong item
+  const far = Math.abs(pos - shufPos) > 2;
+  pos = shufPrune(pos, false);
   const slide = shufSlideEl(pos);
-  if (slide) slide.scrollIntoView({behavior: 'smooth'});
+  if (slide) slide.scrollIntoView({behavior: far ? 'auto' : 'smooth'});
   shufActivate(pos);
 }
 function shufOpen() {
   const box = document.getElementById('shufflebox');
   const feed = shufFeed();
   feed.innerHTML = '';
-  feed.scrollTop = 0;
   shufPos = -1; shufPruned = 0;
   if (shufObserver) shufObserver.disconnect();
   shufObserver = new IntersectionObserver(entries => {
@@ -937,6 +952,10 @@ function shufOpen() {
   }, {root: feed, threshold: [0.6]});
   shufBuildSlides(0, shufDeck.length);
   box.hidden = false;
+  // reset only once visible: while display:none the feed has no layout
+  // box, scrollTop=0 is a no-op, and reopening restores the old offset
+  // (feed always restarted on slide 2)
+  feed.scrollTop = 0;
   document.body.style.overflow = 'hidden';
   const go = box.requestFullscreen || document.documentElement.requestFullscreen;
   if (go) go.call(box.requestFullscreen ? box : document.documentElement).catch(() => {});
@@ -984,7 +1003,9 @@ function shufMoreLikeThis() {
   const curId = shufDeck[shufPos];
   shufItem(curId).then(it => {
     const tries = [];
-    if (it.author) tries.push(['author', it.author, 'u/' + it.author]);
+    const author = (it.author || '').trim();
+    if (author && author.toLowerCase() !== '[deleted]')
+      tries.push(['author', author, 'u/' + author]);
     if (it.sub) tries.push(['subreddit', it.sub, 'r/' + it.sub]);
     if (!tries.length) { shufToast('No author/subreddit to match'); return; }
     shufMoreLock = true;
@@ -1003,6 +1024,7 @@ function shufMoreLikeThis() {
       fetch('/api/media/shuffle?' + key + '=' + encodeURIComponent(val))
         .then(r => r.json()).then(d => {
           (d.ids || []).forEach(id => {
+            if (collected.length >= 8) return;  // cap inside the loop
             if (!upcoming.has(id) && !collected.includes(id)) {
               collected.push(id); upcoming.add(id);
               if (!label) label = lbl;

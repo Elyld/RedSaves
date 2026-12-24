@@ -8,6 +8,12 @@ gives it a real history database, a dashboard, and its own scheduler.
 
 ## Changelog
 
+- **v2.17.2** — Feed audit round 2: reopening starts on slide 1 again,
+  swipe-right "more like this" is capped at 8 and ignores [deleted]
+  authors, the progress bar no longer overlaps the action buttons, the
+  ambient backdrop no longer downloads the video a second time, and
+  pruning no longer breaks far jumps.
+
 - **v2.17.1** — Feed audit fixes: item-fetch failures no longer cache or
   blank a slide permanently, old slides are pruned so the deck/DOM stay
   bounded, look-ahead slides preload metadata only, and untitled posts get
