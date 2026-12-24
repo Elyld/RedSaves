@@ -75,7 +75,8 @@ def test_redgifs_lookup_returns_details(monkeypatch):
     alive, size, creator, details = scanner._check_url_alive(
         "https://www.redgifs.com/watch/AbcXyz")
     assert alive is True and creator == "c1"
-    assert details == {"tags": ["a", "b"], "views": 1234, "likes": 56}
+    assert details == {"tags": ["a", "b"], "views": 1234, "likes": 56,
+                       "duration": None}
 
 
 def test_linkcheck_stores_deep_data(fresh_db, monkeypatch):
