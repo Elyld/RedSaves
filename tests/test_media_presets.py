@@ -7,9 +7,11 @@ preset that narrows the grid but not the deck would silently play everything.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
+import app.scanner as scanner
 from app.main import app
 from app.models import Link
 
@@ -120,3 +122,46 @@ def test_pagination_keeps_presets(fresh_db):
         html = client.get("/media", params={"local": 1}).text
     assert "Showing 1" in html
     assert "local=1" in html and "page=2" in html
+
+
+# --- redgifs metadata: tags + duration feed the tag and length filters --------
+def test_redgifs_lookup_reports_tags_and_duration(monkeypatch):
+    monkeypatch.setattr(scanner, "_rg_token", "tok")
+    resp = Mock()
+    resp.status_code = 200
+    resp.json.return_value = {"gif": {"userName": "u", "tags": ["a", "b"],
+                                      "duration": 42.5}}
+    monkeypatch.setattr(scanner.requests, "get", lambda *a, **k: resp)
+
+    alive, _size, creator, details = scanner._check_url_alive(
+        "https://www.redgifs.com/watch/Abc")
+    assert alive is True and creator == "u"
+    assert details["tags"] == ["a", "b"]
+    assert details["duration"] == 42.5
+
+
+def test_link_check_stores_tags_and_duration(fresh_db, monkeypatch):
+    session = fresh_db.get_session()
+    when = datetime.now()
+    link = Link(url="https://www.redgifs.com/watch/Abc", post_title="t",
+                post_permalink="", status="sent", sent_at=when, found_at=when)
+    session.add(link)
+    session.commit()
+    link_id = link.id
+    session.close()
+
+    monkeypatch.setattr(scanner, "_check_url_alive",
+                        lambda url: (True, None, "creator1",
+                                     {"tags": ["Amateur", "Teen"],
+                                      "views": 5, "likes": 2, "duration": 61}))
+    monkeypatch.setattr(scanner.time, "sleep", lambda s: None)
+    assert scanner.run_link_check() is True
+
+    session = fresh_db.get_session()
+    try:
+        row = session.query(Link).filter(Link.id == link_id).one()
+        assert row.tags == "Amateur, Teen"
+        assert row.duration == 61
+        assert row.creator == "creator1"
+    finally:
+        session.close()

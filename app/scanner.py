@@ -568,6 +568,7 @@ def _redgifs_lookup(slug):
                 "tags": [t for t in (gif.get('tags') or []) if t],
                 "views": gif.get('views'),
                 "likes": gif.get('likes'),
+                "duration": gif.get('duration'),
             }
             return True, None, (gif.get('userName') or ''), details
         if r.status_code == 404:
@@ -637,6 +638,11 @@ def _run_link_check() -> None:
                     tags = details.get("tags") or []
                     if tags:
                         row.tags = ", ".join(tags[:20])
+                    if details.get("duration"):
+                        try:
+                            row.duration = int(float(details["duration"]))
+                        except (TypeError, ValueError):
+                            pass
                     if details.get("views") is not None:
                         try:
                             row.views = int(details["views"])
