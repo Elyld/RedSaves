@@ -197,6 +197,28 @@ h2 { margin-top: 1.8rem; border-bottom: 1px solid var(--line); padding-bottom: 0
 #lb-tags { font-size: 0.85rem; }
 .mediatools a.btn { text-decoration: none; display: inline-block; }
 
+/* media header: the shuffle entry point is the loudest control on the page */
+.mediahead { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.mediahead h1 { margin: 0; }
+.btn.shufflebig {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+  font-weight: 600; padding: 0.7rem 1.4rem; font-size: 1rem;
+  box-shadow: 0 0 18px 0 var(--accent-glow);
+}
+.btn.shufflebig:hover { background: var(--accent-soft); border-color: var(--accent-soft); color: #1a1d21; }
+
+/* one-click filter presets */
+.presetchips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.85rem; }
+.presetchips .chip {
+  padding: 0.3rem 0.75rem; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--dim); text-decoration: none; font-size: 0.85rem;
+}
+.presetchips .chip:hover { border-color: var(--accent); color: var(--accent-soft); }
+.presetchips .chip.on {
+  border-color: var(--accent); color: var(--text); background: var(--panel-2);
+  box-shadow: 0 0 0 1px var(--accent-glow);
+}
+
 /* media kind segmented control */
 .kindseg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .kindseg label { padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.9rem; color: var(--dim); }

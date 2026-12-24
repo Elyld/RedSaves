@@ -157,12 +157,15 @@ def media(q: str = Query(default=""), author: str = Query(default=""),
           subreddit: str = Query(default=""), creator: str = Query(default=""),
           fav: int = Query(default=0), hide_dead: int = Query(default=0),
           sort: str = Query(default="new"), kind: str = Query(default="all"),
+          tag: str = Query(default=""), local: int = Query(default=0),
+          min_dur: int = Query(default=0), days: int = Query(default=0),
           page: int = Query(default=1, ge=1)):
     """Media center: filterable video grid with lightbox player."""
     session = get_session()
     try:
         query = _filtered_media_query(session, q, author, subreddit, creator,
-                                      fav, hide_dead, kind)
+                                      fav, hide_dead, kind, tag, local,
+                                      min_dur, days)
         query = query.order_by(Link.sent_at if sort == "old" else desc(Link.sent_at))
         total = query.count()
         per_page = 48
@@ -180,6 +183,7 @@ def media(q: str = Query(default=""), author: str = Query(default=""),
             links, q, author, subreddit, creator, fav, hide_dead, sort,
             ranked(Link.author), ranked(Link.subreddit), ranked(Link.creator),
             kind=kind, page=page, pages=page_count, total=total,
+            tag=tag, local=local, min_dur=min_dur, days=days,
             enrich=scan_mod.get_enrich_progress(),
             linkcheck=scan_mod.get_linkcheck_progress(),
             filescan=scan_mod.get_filescan_progress(),
@@ -193,7 +197,8 @@ def media(q: str = Query(default=""), author: str = Query(default=""),
 
 
 def _filtered_media_query(session, q="", author="", subreddit="", creator="",
-                          fav=0, hide_dead=0, kind="all"):
+                          fav=0, hide_dead=0, kind="all", tag="", local=0,
+                          min_dur=0, days=0):
     """Shared filter logic for /media, shuffle deck, and item lookup."""
     query = session.query(Link)
     if q:
@@ -220,6 +225,14 @@ def _filtered_media_query(session, q="", author="", subreddit="", creator="",
             query = query.filter(or_(url_pic, file_pic))
         else:
             query = query.filter(and_(~url_pic, ~file_pic))
+    if tag:
+        query = query.filter(Link.tags.like(f"%{tag}%"))
+    if local:
+        query = query.filter(func.coalesce(Link.local_file, "") != "")
+    if min_dur:
+        query = query.filter(func.coalesce(Link.duration, 0) >= min_dur)
+    if days:
+        query = query.filter(Link.sent_at >= datetime.now() - timedelta(days=days))
     return query
 
 
@@ -228,12 +241,15 @@ def media_shuffle(q: str = Query(default=""), author: str = Query(default=""),
                   subreddit: str = Query(default=""),
                   creator: str = Query(default=""),
                   fav: int = Query(default=0), hide_dead: int = Query(default=0),
-                  kind: str = Query(default="all")):
+                  kind: str = Query(default="all"), tag: str = Query(default=""),
+                  local: int = Query(default=0), min_dur: int = Query(default=0),
+                  days: int = Query(default=0)):
     """ID deck for shuffle mode: playable items matching the media filters."""
     session = get_session()
     try:
         query = _filtered_media_query(session, q, author, subreddit, creator,
-                                      fav, hide_dead, kind)
+                                      fav, hide_dead, kind, tag, local,
+                                      min_dur, days)
         ids = []
         for link in query.all():
             k, _src = scan_mod.media_embed(link.url, link.id,

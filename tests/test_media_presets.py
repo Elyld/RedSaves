@@ -1,0 +1,122 @@
+"""Media filter presets: local-only, duration, age and tag.
+
+Covers both the grid (/media) and the shuffle deck (/api/media/shuffle), since a
+preset that narrows the grid but not the deck would silently play everything.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.models import Link
+
+
+def _link(session, url, title="t", local_file="", duration=0, tags="", age_days=0):
+    when = datetime.now() - timedelta(days=age_days)
+    link = Link(url=url, post_title=title, post_permalink="", status="sent",
+                sent_at=when, found_at=when, local_file=local_file,
+                duration=duration, tags=tags)
+    session.add(link)
+    session.commit()
+    return link.id
+
+
+def _seed(session):
+    _link(session, "https://v.redd.it/a/x.mp4", "local clip",
+          local_file="Main/x.mp4", duration=200, tags="amateur, couple", age_days=1)
+    _link(session, "https://i.redd.it/b.jpg", "remote pic", duration=0,
+          tags="solo", age_days=30)
+    _link(session, "https://v.redd.it/c/y.mp4", "old local clip",
+          local_file="Main/y.mp4", duration=20, tags="couple", age_days=90)
+
+
+def test_local_preset_only_returns_file_backed(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        _seed(session)
+    finally:
+        session.close()
+    with TestClient(app) as client:
+        html = client.get("/media", params={"local": 1}).text
+    assert "local clip" in html and "old local clip" in html
+    assert "remote pic" not in html
+
+
+def test_min_duration_preset(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        _seed(session)
+    finally:
+        session.close()
+    with TestClient(app) as client:
+        html = client.get("/media", params={"min_dur": 60}).text
+    assert "local clip" in html
+    assert "old local clip" not in html
+
+
+def test_age_preset(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        _seed(session)
+    finally:
+        session.close()
+    with TestClient(app) as client:
+        html = client.get("/media", params={"days": 7}).text
+    assert "local clip" in html
+    assert "old local clip" not in html and "remote pic" not in html
+
+
+def test_tag_preset(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        _seed(session)
+    finally:
+        session.close()
+    with TestClient(app) as client:
+        html = client.get("/media", params={"tag": "couple"}).text
+    assert "local clip" in html and "old local clip" in html
+    assert "remote pic" not in html
+
+
+def test_shuffle_deck_honours_presets(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        ids = [ _link(session, "https://v.redd.it/a/x.mp4", local_file="Main/x.mp4",
+                      duration=200, tags="couple", age_days=1),
+                _link(session, "https://i.redd.it/b.jpg", duration=0, tags="solo",
+                      age_days=30) ]
+    finally:
+        session.close()
+    with TestClient(app) as client:
+        body = client.get("/api/media/shuffle", params={"local": 1}).json()
+        assert body["ids"] == [ids[0]]
+        body = client.get("/api/media/shuffle", params={"tag": "solo"}).json()
+        assert body["ids"] == [ids[1]]
+
+
+def test_preset_chips_render(fresh_db):
+    with TestClient(app) as client:
+        html = client.get("/media").text
+    for label in ("Everything", "Local only", "Favorites", "Last 7 days"):
+        assert label in html
+    assert 'href="/media?local=1"' in html
+    assert 'href="/media?min_dur=180"' in html
+    # the default view marks "Everything" active
+    assert 'class="chip on"' in html
+
+
+def test_pagination_keeps_presets(fresh_db):
+    session = fresh_db.get_session()
+    try:
+        for n in range(60):
+            _link(session, f"https://v.redd.it/p{n}/x.mp4", f"clip {n}",
+                  local_file=f"Main/{n}.mp4", duration=100)
+    finally:
+        session.close()
+    with TestClient(app) as client:
+        html = client.get("/media", params={"local": 1}).text
+    assert "Showing 1" in html
+    assert "local=1" in html and "page=2" in html

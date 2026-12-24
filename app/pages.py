@@ -825,8 +825,44 @@ def _safe_json(obj):
     return json.dumps(obj).replace("<", "\\u003c")
 
 
+_PRESETS = (
+    ("Everything", {}),
+    ("🎬 Videos", {"kind": "vids"}),
+    ("🖼️ Pictures", {"kind": "pics"}),
+    ("📁 Local only", {"local": "1"}),
+    ("★ Favorites", {"fav": "1"}),
+    ("⏱️ 1 min+", {"min_dur": "60"}),
+    ("⏱️ 3 min+", {"min_dur": "180"}),
+    ("🆕 Last 7 days", {"days": "7"}),
+)
+
+
+def _preset_chips(kind="all", local=0, fav=0, min_dur=0, days=0) -> str:
+    """One-click filter presets. Each chip resets the others."""
+    from urllib.parse import urlencode
+
+    cur = {
+        "kind": "" if kind in ("all", "", None) else str(kind),
+        "local": "1" if local else "",
+        "fav": "1" if fav else "",
+        "min_dur": str(min_dur) if min_dur else "",
+        "days": str(days) if days else "",
+    }
+    out = []
+    for label, params in _PRESETS:
+        if params:
+            active = (all(cur.get(k) == v for k, v in params.items())
+                      and not any(v for k, v in cur.items() if k not in params))
+            href = "/media?" + urlencode(params)
+        else:
+            active = not any(cur.values())
+            href = "/media"
+        out.append(f'<a class="chip{" on" if active else ""}" href="{href}">{label}</a>')
+    return "".join(out)
+
+
 def _pagination(page, pages, q, author, subreddit, creator, fav, hide_dead,
-                sort, kind):
+                sort, kind, tag="", local=0, min_dur=0, days=0):
     if pages <= 1:
         return ""
     from urllib.parse import urlencode
@@ -836,6 +872,14 @@ def _pagination(page, pages, q, author, subreddit, creator, fav, hide_dead,
         base["fav"] = "1"
     if hide_dead:
         base["hide_dead"] = "1"
+    if tag:
+        base["tag"] = tag
+    if local:
+        base["local"] = "1"
+    if min_dur:
+        base["min_dur"] = str(min_dur)
+    if days:
+        base["days"] = str(days)
 
     def link(p, label, cls=""):
         qs = urlencode({**base, "page": p})
@@ -857,6 +901,7 @@ def _pagination(page, pages, q, author, subreddit, creator, fav, hide_dead,
 def media_page(links, q="", author="", subreddit="", creator="", fav=0,
                hide_dead=0, sort="new", authors=(), subs=(), creators=(),
                kind="all", page=1, pages=1, total=0,
+               tag="", local=0, min_dur=0, days=0,
                enrich=None, linkcheck=None, filescan=None, jdsync=None,
                playlists=(), dupe_count=0, dead_count=0) -> str:
     """Media center: filterable video grid + lightbox player."""
@@ -984,7 +1029,11 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
 </script>"""
 
     body = f"""
-<h1>Media</h1>
+<div class="mediahead">
+  <h1>Media</h1>
+  <button type="button" class="btn shufflebig" id="mshuffle">🔀 Shuffle everything</button>
+</div>
+<div class="presetchips">{''.join(_preset_chips(kind, local, fav, min_dur, days))}</div>
 <form method="get" action="/media" class="mediabar" id="mediafilters">
   <input type="search" name="q" value="{esc(q)}" placeholder="Search title, author…">
   <select name="author">{opts(authors, author, "All posters")}</select>
@@ -999,10 +1048,14 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
     <label class="{'on' if kind == 'vids' else ''}"><input type="radio" name="kind" value="vids"{' checked' if kind == 'vids' else ''}>🎬 Videos</label>
     <label class="{'on' if kind == 'pics' else ''}"><input type="radio" name="kind" value="pics"{' checked' if kind == 'pics' else ''}>🖼️ Pictures</label>
   </span>
+  <input type="search" name="tag" value="{esc(tag)}" placeholder="Tag…" size="8">
+  <select name="min_dur">
+    {''.join(f'<option value="{v}"{" selected" if int(min_dur or 0) == v else ""}>{lbl}</option>' for v, lbl in [(0, 'Any length'), (15, '15s+'), (60, '1 min+'), (180, '3 min+'), (600, '10 min+')])}
+  </select>
   <label class="favcheck"><input type="checkbox" name="fav" value="1"{' checked' if fav else ''}> ★ only</label>
+  <label class="favcheck"><input type="checkbox" name="local" value="1"{' checked' if local else ''}> 📁 local</label>
   <label class="favcheck"><input type="checkbox" name="hide_dead" value="1"{' checked' if hide_dead else ''}> Hide dead</label>
   <button type="submit" class="btn">Filter</button>
-  <button type="button" class="btn" id="mshuffle">🔀 Shuffle</button>
 </form>
 <div class="mediatools">
   <form method="post" action="/media/refresh">
@@ -1026,7 +1079,7 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
 <div class="mgrid">
 {''.join(cards) if cards else '<p class="dim">Nothing here — try clearing the filters.</p>'}
 </div>
-{_pagination(page, pages, q, author, subreddit, creator, fav, hide_dead, sort, kind)}
+{_pagination(page, pages, q, author, subreddit, creator, fav, hide_dead, sort, kind, tag, local, min_dur, days)}
 <div id="shufflebox" class="shuf" hidden>
   <div class="shuf-player" id="shuf-player"></div>
   <div class="shuf-meta">
