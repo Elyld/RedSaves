@@ -147,6 +147,48 @@ def test_redgifs_lookup_alive_and_creator(monkeypatch):
     assert alive is True and creator == "creator1"
 
 
+# --- v.redd.it: the redirect is the evidence, not the page behind it ---------
+def test_vreddit_redirect_counts_as_alive(monkeypatch):
+    """v.redd.it/<id> 302s to reddit.com/video/<id>, which 403s non-browsers.
+
+    Following the redirect would mark every live v.redd.it post dead.
+    """
+    resp = Mock()
+    resp.status_code = 302
+    monkeypatch.setattr(scanner.requests, "head", lambda *a, **k: resp)
+    assert scanner._check_url_alive("https://v.redd.it/h3cj2hvnb6ie1") == (
+        True, None, None, {})
+
+
+def test_vreddit_redirect_is_not_followed(monkeypatch):
+    seen = {}
+
+    def fake_head(url, timeout=None, allow_redirects=True, headers=None):
+        seen["allow_redirects"] = allow_redirects
+        resp = Mock()
+        resp.status_code = 302
+        return resp
+
+    monkeypatch.setattr(scanner.requests, "head", fake_head)
+    scanner._check_url_alive("https://v.redd.it/abc123")
+    assert seen["allow_redirects"] is False
+
+
+def test_vreddit_404_is_still_dead(monkeypatch):
+    resp = Mock()
+    resp.status_code = 404
+    monkeypatch.setattr(scanner.requests, "head", lambda *a, **k: resp)
+    assert scanner._check_url_alive("https://v.redd.it/gone")[0] is False
+
+
+def test_vreddit_403_stays_unknown(monkeypatch):
+    """Never false-flag on a blocked request: alive=None means 'couldn't tell'."""
+    resp = Mock()
+    resp.status_code = 403
+    monkeypatch.setattr(scanner.requests, "head", lambda *a, **k: resp)
+    assert scanner._check_url_alive("https://v.redd.it/blocked")[0] is None
+
+
 def test_redgifs_lookup_404_dead(monkeypatch):
     monkeypatch.setattr(scanner, "_rg_token", "tok")
     def fake_get(url, headers=None, timeout=None):

@@ -595,6 +595,19 @@ def _check_url_alive(url):
         if (host in ('redgifs.com', 'www.redgifs.com', 'v3.redgifs.com')
                 and len(segs) >= 2 and segs[0] in ('watch', 'ifr')):
             return _redgifs_lookup(segs[1])
+        if host == 'v.redd.it':
+            # v.redd.it/<id> answers 302 -> reddit.com/video/<id>, and reddit.com
+            # then 403s that redirect for any non-browser client. Following the
+            # redirect therefore marks every live v.redd.it post dead, so judge
+            # the redirect itself: a 3xx proves the post exists.
+            r = requests.head(url, timeout=REQUEST_TIMEOUT,
+                              allow_redirects=False,
+                              headers={'User-Agent': 'RedSaves v2.4'})
+            if r.status_code < 400:
+                return True, None, None, {}
+            if r.status_code == 404:
+                return False, None, None, {}
+            return None, None, None, {}
         r = requests.head(url, timeout=REQUEST_TIMEOUT, allow_redirects=True,
                           headers={'User-Agent': 'RedSaves v2.4'})
         if r.status_code == 405:
