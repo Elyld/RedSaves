@@ -1201,14 +1201,16 @@ def mark_links(items, status: str, run_id: int | None) -> None:
 JD_PACKAGE_NAME = "RedditMedia"
 
 
-def send_to_jdownloader(config: ScanConfig, urls) -> int:
+def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
     """Send the batch to every configured JDownloader instance.
 
-    A link counts as sent when at least one instance accepts it. A dead second
-    instance must never look like a failed scan, or the next run would re-send
-    everything to the instance that already has it.
+    Returns {requested, accepted, targets: [(device, ok, error)]} so the run
+    notification can report whether it reached both instances, only one, or
+    none. A dead instance never makes the batch a failure as long as one
+    accepted it — otherwise the next run would re-send everything to the
+    instance that already has the files.
     """
-    accepted = 0
+    results = []
     for device_name, folder in config.jd_targets():
         try:
             api = Myjdapi()
@@ -1216,6 +1218,7 @@ def send_to_jdownloader(config: ScanConfig, urls) -> int:
             device = api.get_device(device_name)
             if not device:
                 log_error(f"JDownloader device not found: {device_name}")
+                results.append((device_name, False, "device not found"))
                 continue
             response = device.linkgrabber.add_links([{
                 "autostart": True,
@@ -1228,10 +1231,39 @@ def send_to_jdownloader(config: ScanConfig, urls) -> int:
             # in LinkGrabber regardless. Move our package(s) to the download
             # list so they start downloading immediately.
             _start_grabbed_packages(device)
-            accepted += 1
+            results.append((device_name, True, ""))
         except Exception as e:
             log_error(f"Error sending links to JDownloader ({device_name}): {e}")
-    return len(urls) if accepted else 0
+            results.append((device_name, False, str(e) or e.__class__.__name__))
+    accepted = sum(1 for _, ok, _ in results if ok)
+    return {"requested": len(urls), "accepted": accepted, "targets": results}
+
+
+def send_to_jdownloader(config: ScanConfig, urls) -> int:
+    """Links sent (0 when no instance accepted the batch)."""
+    detail = send_to_jdownloader_detailed(config, urls)
+    return len(urls) if detail["accepted"] else 0
+
+
+def jd_result_message(count: int, detail: dict) -> str:
+    """One line saying how many instances actually took the batch."""
+    targets = detail.get("targets") or []
+    ok = [name for name, good, _ in targets if good]
+    bad = [(name, err) for name, good, err in targets if not good]
+    total = len(targets)
+    if total == 0:
+        return f"{count} new media links could not be sent: no JDownloader configured."
+    failed = ", ".join(f"{name} ({err})" if err else name for name, err in bad)
+    if not bad:
+        if total == 1:
+            return f"{count} new media links sent to JDownloader ({ok[0]})."
+        scope = "both" if total == 2 else f"all {total}"
+        return (f"{count} new media links sent to {scope} JDownloaders "
+                f"({', '.join(ok)}).")
+    if ok:
+        return (f"{count} new media links sent to {len(ok)} of {total} JDownloaders "
+                f"({', '.join(ok)}). Failed: {failed}.")
+    return f"FAILED: {count} new media links reached no JDownloader. {failed}."
 
 
 def _start_grabbed_packages(device) -> None:
@@ -1472,21 +1504,21 @@ def _run_scan(config: ScanConfig | None) -> int:
                 new_links = filter_new_links(media_links)
                 if new_links:
                     log_info(f"Found {len(new_links)} new media links.")
-                    count = send_to_jdownloader(config, [i['url'] for i in new_links])
+                    detail = send_to_jdownloader_detailed(
+                        config, [i['url'] for i in new_links])
+                    count = len(new_links) if detail["accepted"] else 0
+                    message = jd_result_message(len(new_links), detail)
                     if count > 0:
-                        # Only mark links as sent when JDownloader accepted them
+                        # Only mark links as sent when a JDownloader accepted them
                         mark_links(new_links, 'sent', run_id)
-                        send_pushover_notification(
-                            f"{count} new media links have been sent to JDownloader!",
-                            config)
+                        send_pushover_notification(message, config)
                         return finish("ok", found=len(media_links),
                                       new=len(new_links), sent=count)
                     else:
                         mark_links(new_links, 'failed', run_id)
                         log_error("JDownloader send failed; links kept out of history "
                                   "for retry next run.")
-                        send_pushover_notification(
-                            "Failed to send media links to JDownloader.", config)
+                        send_pushover_notification(message, config)
                         return finish("send_failed", found=len(media_links),
                                       new=len(new_links), sent=0,
                                       error="JDownloader did not accept the links")

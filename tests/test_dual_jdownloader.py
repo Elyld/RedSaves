@@ -102,3 +102,52 @@ def test_from_env_reads_the_second_device(monkeypatch):
     assert cfg is not None
     assert cfg.jd_targets() == [("Unraid", "RedSaves"),
                                 ("JDownloader@joshm", "RedSaves")]
+
+
+# --- what the notification says ---------------------------------------------
+def _detail(*targets):
+    return {"requested": 2, "accepted": sum(1 for _, ok, _ in targets),
+            "targets": list(targets)}
+
+
+def test_message_when_both_accepted():
+    msg = scanner.jd_result_message(2, _detail(("Unraid", True, ""),
+                                               ("JDownloader@joshm", True, "")))
+    assert msg == ("2 new media links sent to both JDownloaders "
+                   "(Unraid, JDownloader@joshm).")
+
+
+def test_message_when_only_one_accepted():
+    msg = scanner.jd_result_message(2, _detail(("Unraid", True, ""),
+                                               ("JDownloader@joshm", False, "offline")))
+    assert "sent to 1 of 2 JDownloaders (Unraid)" in msg
+    assert "Failed: JDownloader@joshm (offline)" in msg
+
+
+def test_message_when_none_accepted():
+    msg = scanner.jd_result_message(2, _detail(("Unraid", False, "boom"),
+                                               ("JDownloader@joshm", False, "offline")))
+    assert msg.startswith("FAILED: 2 new media links reached no JDownloader.")
+    assert "Unraid (boom)" in msg and "JDownloader@joshm (offline)" in msg
+
+
+def test_message_with_single_instance():
+    msg = scanner.jd_result_message(1, _detail(("Unraid", True, "")))
+    assert msg == "1 new media links sent to JDownloader (Unraid)."
+
+
+def test_message_never_hides_a_partial_failure():
+    detail = _detail(("Unraid", True, ""), ("pc", False, "device not found"))
+    msg = scanner.jd_result_message(3, detail)
+    assert "1 of 2" in msg and "device not found" in msg
+
+
+def test_detailed_send_reports_each_target(fresh_db, monkeypatch, config):
+    good, bad = _device(), _device()
+    bad.linkgrabber.add_links.side_effect = RuntimeError("offline")
+    _fake_multi_jd(monkeypatch, {"dev": good, "pc": bad})
+    cfg = replace(config, device_name_2="pc")
+
+    detail = scanner.send_to_jdownloader_detailed(cfg, ["https://i.imgur.com/a.gif"])
+    assert detail["accepted"] == 1
+    assert detail["targets"] == [("dev", True, ""), ("pc", False, "offline")]

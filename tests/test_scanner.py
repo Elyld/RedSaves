@@ -65,8 +65,14 @@ def test_metadata_captured(fresh_db):
 def _mock_net(monkeypatch, posts, jd_result):
     monkeypatch.setattr(scanner, "get_access_token", lambda cfg: "tok")
     monkeypatch.setattr(scanner, "fetch_saved_posts", lambda cfg, tok, limit=None: posts)
-    monkeypatch.setattr(scanner, "send_to_jdownloader",
-                        lambda cfg, urls: jd_result)
+
+    def _send(cfg, urls):
+        ok = jd_result > 0
+        return {"requested": len(urls),
+                "accepted": len(urls) if ok else 0,
+                "targets": [(cfg.device_name, ok, "" if ok else "refused")]}
+
+    monkeypatch.setattr(scanner, "send_to_jdownloader_detailed", _send)
 
 
 def test_happy_path_marks_sent_and_pings_verbatim(fresh_db, config, monkeypatch):
@@ -91,7 +97,7 @@ def test_happy_path_marks_sent_and_pings_verbatim(fresh_db, config, monkeypatch)
     finally:
         session.close()
     pushover.assert_called_once_with(
-        "1 new media links have been sent to JDownloader!", config)
+        "1 new media links sent to JDownloader (dev).", config)
 
 
 def test_no_new_links_ping_verbatim(fresh_db, config, monkeypatch):
@@ -134,7 +140,7 @@ def test_send_failure_keeps_links_retryable(fresh_db, config, monkeypatch):
 
     scanner.run_scan(config)
     pushover.assert_called_once_with(
-        "Failed to send media links to JDownloader.", config)
+        "FAILED: 1 new media links reached no JDownloader. dev (refused).", config)
 
     session = fresh_db.get_session()
     try:
@@ -158,7 +164,7 @@ def test_send_failure_keeps_links_retryable(fresh_db, config, monkeypatch):
     finally:
         session.close()
     pushover.assert_called_once_with(
-        "1 new media links have been sent to JDownloader!", config)
+        "1 new media links sent to JDownloader (dev).", config)
 
 
 # --- auth watchdog ------------------------------------------------------------

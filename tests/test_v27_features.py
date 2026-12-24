@@ -133,7 +133,10 @@ def _fake_reddit(monkeypatch, saved_items, upvoted_status):
 
     monkeypatch.setattr(scanner.requests, "get", fake_get)
     monkeypatch.setattr(scanner, "get_access_token", lambda cfg: "tok")
-    monkeypatch.setattr(scanner, "send_to_jdownloader", lambda cfg, urls: len(urls))
+    monkeypatch.setattr(scanner, "send_to_jdownloader_detailed",
+                        lambda cfg, urls: {"requested": len(urls),
+                                           "accepted": len(urls),
+                                           "targets": [(cfg.device_name, True, "")]})
     monkeypatch.setattr(scanner, "send_pushover_notification",
                         lambda *a, **k: None)
 
@@ -175,7 +178,10 @@ def test_upvoted_success_clears_warning_and_merges(fresh_db, monkeypatch, config
 
     monkeypatch.setattr(scanner.requests, "get", fake_get)
     monkeypatch.setattr(scanner, "get_access_token", lambda cfg: "tok")
-    monkeypatch.setattr(scanner, "send_to_jdownloader", lambda cfg, urls: len(urls))
+    monkeypatch.setattr(scanner, "send_to_jdownloader_detailed",
+                        lambda cfg, urls: {"requested": len(urls),
+                                           "accepted": len(urls),
+                                           "targets": [(cfg.device_name, True, "")]})
     monkeypatch.setattr(scanner, "send_pushover_notification",
                         lambda *a, **k: None)
     run_id = scanner.run_scan(config)
@@ -203,7 +209,10 @@ def test_upvoted_off_preserves_old_behavior(fresh_db, monkeypatch, config):
 
     monkeypatch.setattr(scanner.requests, "get", fake_get)
     monkeypatch.setattr(scanner, "get_access_token", lambda cfg: "tok")
-    monkeypatch.setattr(scanner, "send_to_jdownloader", lambda cfg, urls: len(urls))
+    monkeypatch.setattr(scanner, "send_to_jdownloader_detailed",
+                        lambda cfg, urls: {"requested": len(urls),
+                                           "accepted": len(urls),
+                                           "targets": [(cfg.device_name, True, "")]})
     monkeypatch.setattr(scanner, "send_pushover_notification",
                         lambda *a, **k: None)
     scanner.run_scan(config)
