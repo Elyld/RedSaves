@@ -853,6 +853,21 @@ class ScanConfig:
     destination_folder: str
     pushover_user_key: str
     pushover_api_token: str
+    device_name_2: str = ""
+    destination_folder_2: str = ""
+
+    def jd_targets(self) -> list:
+        """Every (device, destination folder) pair a batch should reach.
+
+        The second instance is optional: without DEVICE_NAME_2 this returns the
+        single target, so a container with no second JD behaves exactly as
+        before.
+        """
+        targets = [(self.device_name, self.destination_folder)]
+        if self.device_name_2:
+            targets.append((self.device_name_2,
+                            self.destination_folder_2 or self.destination_folder))
+        return targets
 
     @classmethod
     def from_env(cls) -> "ScanConfig | None":
@@ -869,6 +884,8 @@ class ScanConfig:
             destination_folder=vals['DESTINATION_FOLDER'],
             pushover_user_key=vals['PUSHOVER_USER_KEY'],
             pushover_api_token=vals['PUSHOVER_API_TOKEN'],
+            device_name_2=os.getenv('DEVICE_NAME_2', ''),
+            destination_folder_2=os.getenv('DESTINATION_FOLDER_2', ''),
         )
 
 
@@ -1185,29 +1202,36 @@ JD_PACKAGE_NAME = "RedditMedia"
 
 
 def send_to_jdownloader(config: ScanConfig, urls) -> int:
-    try:
-        api = Myjdapi()
-        api.connect(config.email, config.password)
-        device = api.get_device(config.device_name)
-        if device:
+    """Send the batch to every configured JDownloader instance.
+
+    A link counts as sent when at least one instance accepts it. A dead second
+    instance must never look like a failed scan, or the next run would re-send
+    everything to the instance that already has it.
+    """
+    accepted = 0
+    for device_name, folder in config.jd_targets():
+        try:
+            api = Myjdapi()
+            api.connect(config.email, config.password)
+            device = api.get_device(device_name)
+            if not device:
+                log_error(f"JDownloader device not found: {device_name}")
+                continue
             response = device.linkgrabber.add_links([{
                 "autostart": True,
                 "links": "\n".join(urls),
                 "packageName": JD_PACKAGE_NAME,
-                "destinationFolder": config.destination_folder
+                "destinationFolder": folder
             }])
-            log_info(f"Links sent to JDownloader: {response}")
+            log_info(f"Links sent to JDownloader ({device_name}): {response}")
             # autostart in addLinks is unreliable: JDownloader parks the links
             # in LinkGrabber regardless. Move our package(s) to the download
             # list so they start downloading immediately.
             _start_grabbed_packages(device)
-            return len(urls)  # Return the number of links sent
-        else:
-            log_error("JDownloader device not found.")
-            return 0
-    except Exception as e:
-        log_error(f"Error sending links to JDownloader: {e}")
-        return 0
+            accepted += 1
+        except Exception as e:
+            log_error(f"Error sending links to JDownloader ({device_name}): {e}")
+    return len(urls) if accepted else 0
 
 
 def _start_grabbed_packages(device) -> None:
