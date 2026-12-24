@@ -37,6 +37,19 @@ def test_media_embed_kinds():
     assert scanner.media_embed("https://example.com/page")[0] == "link"
 
 
+def test_vreddit_post_url_is_not_played_inline():
+    """A bare v.redd.it/<post-id> is the post page, not a media file.
+
+    Playing one in a <video> tag fails with 'no video with supported format
+    and MIME type found', so it must fall through to 'link'.
+    """
+    assert scanner.media_embed("https://v.redd.it/h3cj2hvnb6ie1") == (
+        "link", "https://v.redd.it/h3cj2hvnb6ie1")
+    # real media paths still play inline
+    assert scanner.media_embed("https://v.redd.it/abc123/CMAF_1080.mp4") == (
+        "video", "https://v.redd.it/abc123/CMAF_1080.mp4")
+
+
 def test_favorite_column_migrated(fresh_db):
     session = db.get_session()
     try:

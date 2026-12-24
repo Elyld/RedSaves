@@ -188,7 +188,12 @@ def media_embed(url, link_id=None, local_file=""):
                 return ("redgifs", f"https://www.redgifs.com/ifr/{segs[1]}")
             return ("link", url)
         if host == "v.redd.it":
-            return ("video", url)
+            # A bare /<post-id> is the post page, not a media file. Handing that
+            # to a <video src> fails with "no video with supported format and
+            # MIME type found", so only real media paths play inline.
+            if (path or "").lower().endswith((".mp4", ".m4v", ".webm", ".mov")):
+                return ("video", url)
+            return ("link", url)
         low = path.lower()
         if low.endswith(IMAGE_EXTS):
             return ("image", url)
