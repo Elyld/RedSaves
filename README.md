@@ -8,6 +8,10 @@ gives it a real history database, a dashboard, and its own scheduler.
 
 ## Changelog
 
+- **v2.17.0** — Feed player enhancements: double-tap to ★, progress bar
+  with tap/drag seek, long-press for 2x speed, swipe right for "more like
+  this" (same author/subreddit queued next), and an ambient blurred
+  backdrop filling the letterbox bars.
 - **v2.16.0** — Shuffle mode is now a TikTok-style vertical feed: one item
   fills the screen, swipe up/down on mobile or mouse-wheel/arrow keys on
   desktop, no next button. Only the current slide and its neighbours are

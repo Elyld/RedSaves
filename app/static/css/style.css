@@ -274,3 +274,63 @@ a.taglink:hover { color: var(--accent-soft); }
 .shuf-meta a.mlink { pointer-events: auto; }
 #shuf-count { min-width: 4.5rem; }
 .shuf-hint { margin-right: auto; font-size: 0.85rem; }
+
+/* feed enhancements: ambient blur, progress/seek, gesture feedback */
+.shuf-feed { touch-action: pan-y; }
+.shuf-slide { position: relative; }
+.shuf-bg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; filter: blur(28px) brightness(0.55) saturate(1.2);
+  transform: scale(1.15); pointer-events: none;
+}
+.shuf-main-wrap {
+  position: relative; z-index: 1; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+}
+.shuf-main-wrap video, .shuf-main-wrap iframe {
+  width: 100%; height: 100%; border: 0; object-fit: contain;
+}
+.shuf-main-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.shuf-meta { padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)); }
+.shuf-progress {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 4;
+  height: 30px; cursor: pointer; touch-action: none;
+}
+.shuf-progress[hidden] { display: none; }
+.shuf-progress-track {
+  position: absolute; left: 0; right: 0; bottom: 5px; height: 4px;
+  background: rgba(255,255,255,0.28);
+}
+.shuf-progress:hover .shuf-progress-track { height: 7px; }
+#shuf-progress-fill { height: 100%; width: 0; background: var(--accent, #e8b33d); }
+.shuf-time {
+  position: absolute; right: 0.7rem; bottom: 12px; color: #fff;
+  font-size: 0.78rem; text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  pointer-events: none;
+}
+.shuf-rate {
+  position: absolute; top: 1rem; left: 50%; transform: translateX(-50%);
+  z-index: 5; background: rgba(0,0,0,0.65); color: #fff;
+  padding: 0.25rem 0.8rem; border-radius: 999px; font-weight: 700;
+  pointer-events: none;
+}
+.shuf-rate[hidden] { display: none; }
+.shuf-toast {
+  position: absolute; top: 3.4rem; left: 50%; transform: translateX(-50%);
+  z-index: 5; background: rgba(0,0,0,0.72); color: #fff;
+  padding: 0.35rem 0.9rem; border-radius: 999px; font-size: 0.9rem;
+  opacity: 0; transition: opacity 0.25s; pointer-events: none;
+  white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+}
+.shuf-toast.show { opacity: 1; }
+.shuf-burst {
+  position: absolute; z-index: 5; color: #ffd23d; font-size: 5rem;
+  transform: translate(-50%, -50%) scale(0.3); opacity: 0;
+  pointer-events: none; text-shadow: 0 2px 18px rgba(0,0,0,0.6);
+}
+.shuf-burst.pop { animation: shuf-pop 0.55s ease-out; }
+@keyframes shuf-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3) rotate(-14deg); }
+  35% { opacity: 1; transform: translate(-50%, -50%) scale(1.15) rotate(4deg); }
+  100% { opacity: 0; transform: translate(-50%, -65%) scale(1) rotate(0deg); }
+}

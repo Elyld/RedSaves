@@ -721,6 +721,8 @@ document.addEventListener('keydown', e => {
 // appends a freshly shuffled copy of the deck, so the feed never runs out.
 let shufDeck = [], shufBase = [], shufPos = -1;
 let shufObserver = null, shufWheelLock = 0;
+let shufTapTimer = null, shufLastTap = 0, shufPtr = null, shufMoreLock = false;
+let shufScrubbing = false;
 const shufCache = {};
 function shufFilters() {
   const f = document.getElementById('mediafilters');
@@ -759,22 +761,72 @@ function shufMeta(it) {
   document.getElementById('shuf-count').textContent =
     ((shufPos % shufBase.length) + 1) + ' / ' + shufBase.length;
 }
+
+function shufBackdrop(it) {
+  // ambient blur: a blurred, scaled copy fills the letterbox bars
+  if (it.kind === 'image')
+    return '<img class="shuf-bg" src="' + it.src + '" alt="" aria-hidden="true">';
+  if (it.kind === 'video')
+    return '<video class="shuf-bg" src="' + it.src + '" muted loop playsinline '
+      + 'preload="metadata" aria-hidden="true" tabindex="-1"></video>';
+  if (it.thumbnail)
+    return '<img class="shuf-bg" src="' + esc(it.thumbnail) + '" alt="" aria-hidden="true">';
+  return '';
+}
+function shufCurrentVideo() {
+  const slide = shufSlideEl(shufPos);
+  return slide ? slide.querySelector('video.shuf-main') : null;
+}
+function shufToast(msg) {
+  const t = document.getElementById('shuf-toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._hide);
+  t._hide = setTimeout(() => t.classList.remove('show'), 1800);
+}
+function shufProgress(v) {
+  const bar = document.getElementById('shuf-progress');
+  if (!v || !isFinite(v.duration) || v.duration <= 0) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const pct = Math.min(100, Math.max(0, v.currentTime / v.duration * 100));
+  document.getElementById('shuf-progress-fill').style.width = pct + '%';
+  document.getElementById('shuf-time').textContent =
+    fmtDur(v.currentTime) + ' / ' + fmtDur(v.duration);
+}
+function shufSyncBackdrop(slide, v) {
+  const bg = slide ? slide.querySelector('video.shuf-bg') : null;
+  if (!bg || !v) return;
+  if (Math.abs(bg.currentTime - v.currentTime) > 0.6) {
+    try { bg.currentTime = v.currentTime; } catch (err) {}
+  }
+  if (v.paused) bg.pause(); else bg.play().catch(() => {});
+}
 function shufRenderSlide(pos) {
   const slide = shufSlideEl(pos);
   if (!slide || slide.dataset.rendered) return;
   slide.dataset.rendered = '1';
   shufItem(shufDeck[pos]).then(it => {
     if (!slide.isConnected || !slide.dataset.rendered) return;
-    slide.innerHTML = playerHTML(it);
-    const v = slide.querySelector('video');
+    slide.innerHTML = shufBackdrop(it)
+      + '<div class="shuf-main-wrap">' + playerHTML(it) + '</div>';
+    const v = slide.querySelector('.shuf-main-wrap video');
     if (v) {
       // feed videos: no native controls (they eat the swipe), no loop
       // (loop would swallow the ended event that auto-advances)
+      v.classList.add('shuf-main');
       v.removeAttribute('controls');
       v.loop = false;
       v.preload = 'auto';
       v.onended = () => { if (pos === shufPos) shufGo(pos + 1); };
+      v.ontimeupdate = () => {
+        if (pos === shufPos && !shufScrubbing) {
+          shufProgress(v); shufSyncBackdrop(slide, v);
+        }
+      };
+      v.onloadedmetadata = () => { if (pos === shufPos) shufProgress(v); };
       if (pos === shufPos) shufPlay(v);
+    } else if (pos === shufPos) {
+      shufProgress(null);
     }
   });
 }
@@ -814,8 +866,10 @@ function shufActivate(pos) {
     if (pos !== shufPos) return;
     shufMeta(it);
     const slide = shufSlideEl(pos);
-    const v = slide ? slide.querySelector('video') : null;
+    const v = slide ? slide.querySelector('video.shuf-main') : null;
+    shufProgress(v);
     if (v && v.paused && !v.ended) shufPlay(v);
+    if (slide) shufSyncBackdrop(slide, v);
   });
   if (changed && pos >= shufDeck.length - 3) shufExtend();
 }
@@ -871,14 +925,166 @@ shufFeed().addEventListener('wheel', e => {
   shufWheelLock = now + 600;
   shufGo(shufPos + (e.deltaY > 0 ? 1 : -1));
 }, {passive: false});
-// tap the current video to pause/resume
-shufFeed().addEventListener('click', e => {
+// ---- gestures ----
+// Single tap: pause/resume (delayed ~280ms so a double tap can win).
+// Double tap: star (only stars, never un-stars) with a burst.
+// Long-press (>=450ms, still): 2x speed until release.
+// Swipe right: "more like this" (same author, else same subreddit)
+// inserted next in the deck. Vertical swipe stays native scroll-snap
+// (touch-action: pan-y hands horizontal movement to us).
+function shufStarBurst(x, y) {
+  const b = document.getElementById('shuf-burst');
+  b.style.left = x + 'px'; b.style.top = y + 'px';
+  b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+}
+function shufMoreLikeThis() {
+  if (shufMoreLock) return;
+  const curId = shufDeck[shufPos];
+  shufItem(curId).then(it => {
+    const tries = [];
+    if (it.author) tries.push(['author', it.author, 'u/' + it.author]);
+    if (it.sub) tries.push(['subreddit', it.sub, 'r/' + it.sub]);
+    if (!tries.length) { shufToast('No author/subreddit to match'); return; }
+    shufMoreLock = true;
+    const upcoming = new Set(shufDeck.slice(shufPos, shufPos + 12));
+    const collected = [];
+    let label = '';
+    const step = i => {
+      if (i >= tries.length || collected.length >= 8) {
+        shufMoreLock = false;
+        if (!collected.length) { shufToast('No more like this'); return; }
+        shufInsertNext(shufShuffle(collected));
+        shufToast('More from ' + label + ' next');
+        return;
+      }
+      const [key, val, lbl] = tries[i];
+      fetch('/api/media/shuffle?' + key + '=' + encodeURIComponent(val))
+        .then(r => r.json()).then(d => {
+          (d.ids || []).forEach(id => {
+            if (!upcoming.has(id) && !collected.includes(id)) {
+              collected.push(id); upcoming.add(id);
+              if (!label) label = lbl;
+            }
+          });
+          step(i + 1);
+        }).catch(() => step(i + 1));
+    };
+    step(0);
+  });
+}
+function shufInsertNext(ids) {
+  const at = shufPos + 1;
+  shufDeck.splice(at, 0, ...ids);
+  const feed = shufFeed();
+  const anchor = shufSlideEl(at);  // slide currently after current, if any
+  ids.forEach((id, i) => {
+    const slide = document.createElement('div');
+    slide.className = 'shuf-slide';
+    slide.dataset.pos = at + i;
+    if (anchor) feed.insertBefore(slide, anchor); else feed.appendChild(slide);
+    if (shufObserver) shufObserver.observe(slide);
+  });
+  // renumber everything after the inserted block
+  feed.querySelectorAll('.shuf-slide').forEach((s, idx) => { s.dataset.pos = idx; });
+  for (let d = 1; d <= 2; d++) shufRenderSlide(shufPos + d);
+}
+function shufEndHold() {
+  const badge = document.getElementById('shuf-rate');
+  badge.hidden = true;
+  const v = shufCurrentVideo();
+  if (v) v.playbackRate = 1;
+}
+shufFeed().addEventListener('pointerdown', e => {
   if (e.target.closest('a, button')) return;
-  const slide = shufSlideEl(shufPos);
-  const v = slide ? slide.querySelector('video') : null;
-  if (!v) return;
-  if (v.paused) shufPlay(v); else v.pause();
+  const ptr = {id: e.pointerId, x: e.clientX, y: e.clientY,
+               t: Date.now(), hold: false, timer: null};
+  ptr.timer = setTimeout(() => {
+    const v = shufCurrentVideo();
+    if (!v || v.paused) return;
+    ptr.hold = true;
+    v.playbackRate = 2;
+    document.getElementById('shuf-rate').hidden = false;
+  }, 450);
+  shufPtr = ptr;
 });
+shufFeed().addEventListener('pointermove', e => {
+  if (!shufPtr || e.pointerId !== shufPtr.id) return;
+  if (Math.hypot(e.clientX - shufPtr.x, e.clientY - shufPtr.y) > 14
+      && !shufPtr.hold) {
+    clearTimeout(shufPtr.timer);
+  }
+});
+function shufPointerEnd(e, cancelled) {
+  if (!shufPtr || e.pointerId !== shufPtr.id) return;
+  const ptr = shufPtr; shufPtr = null;
+  clearTimeout(ptr.timer);
+  if (ptr.hold) { shufEndHold(); return; }  // release ends 2x, not a tap
+  if (cancelled) return;
+  const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+  const dt = Date.now() - ptr.t;
+  if (dx > 70 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 800) {
+    shufMoreLikeThis();
+    return;
+  }
+  if (Math.hypot(dx, dy) > 14 || dt > 400) return;  // a swipe/scroll
+  const now = Date.now();
+  if (now - shufLastTap < 300) {
+    // double tap: star only, cancel the pending pause
+    shufLastTap = 0;
+    clearTimeout(shufTapTimer); shufTapTimer = null;
+    shufStarBurst(e.clientX, e.clientY);
+    const id = shufDeck[shufPos];
+    shufItem(id).then(it => { if (!it.fav) toggleFav(id); });
+    return;
+  }
+  shufLastTap = now;
+  clearTimeout(shufTapTimer);
+  shufTapTimer = setTimeout(() => {
+    shufTapTimer = null;
+    const v = shufCurrentVideo();
+    if (!v) return;
+    if (v.paused) shufPlay(v); else v.pause();
+    const slide = shufSlideEl(shufPos);
+    if (slide) shufSyncBackdrop(slide, v);
+  }, 280);
+}
+shufFeed().addEventListener('pointerup', e => shufPointerEnd(e, false));
+shufFeed().addEventListener('pointercancel', e => shufPointerEnd(e, true));
+shufFeed().addEventListener('contextmenu', e => e.preventDefault());
+// ---- progress bar: tap/drag to seek ----
+(function () {
+  const bar = document.getElementById('shuf-progress');
+  let wasPlaying = false;
+  const seekTo = e => {
+    const v = shufCurrentVideo();
+    if (!v || !isFinite(v.duration) || v.duration <= 0) return;
+    const r = bar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    v.currentTime = ratio * v.duration;
+    shufProgress(v);
+    const slide = shufSlideEl(shufPos);
+    if (slide) shufSyncBackdrop(slide, v);
+  };
+  bar.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    const v = shufCurrentVideo();
+    if (!v) return;
+    shufScrubbing = true;
+    wasPlaying = !v.paused;
+    v.pause();
+    bar.setPointerCapture(e.pointerId);
+    seekTo(e);
+  });
+  bar.addEventListener('pointermove', e => { if (shufScrubbing) seekTo(e); });
+  const done = e => {
+    if (!shufScrubbing) return;
+    shufScrubbing = false;
+    const v = shufCurrentVideo();
+    if (v && wasPlaying) shufPlay(v);
+  };
+  bar.addEventListener('pointerup', done);
+  bar.addEventListener('pointercancel', done);
+})();
 document.getElementById('shuf-close').addEventListener('click', shufClose);
 document.getElementById('shuf-fav').addEventListener('click', () => {
   const id = shufDeck[shufPos];
@@ -1199,12 +1405,19 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
 {_pagination(page, pages, q, author, subreddit, creator, fav, hide_dead, sort, kind, tag, local, min_dur, days)}
 <div id="shufflebox" class="shuf" hidden>
   <div class="shuf-feed" id="shuf-feed"></div>
+  <div id="shuf-rate" class="shuf-rate" hidden>2x</div>
+  <div id="shuf-toast" class="shuf-toast"></div>
+  <div id="shuf-burst" class="shuf-burst">★</div>
+  <div id="shuf-progress" class="shuf-progress" hidden>
+    <span id="shuf-time" class="shuf-time"></span>
+    <div class="shuf-progress-track"><div id="shuf-progress-fill"></div></div>
+  </div>
   <div class="shuf-meta">
     <h3 id="shuf-title"></h3>
     <p id="shuf-sub" class="dim"></p>
     <div class="shuf-actions">
       <span class="dim" id="shuf-count"></span>
-      <span class="dim shuf-hint">swipe / scroll</span>
+      <span class="dim shuf-hint">double-tap ★ · hold 2x · swipe → more</span>
       <button class="btn" id="shuf-fav" title="Toggle favorite">☆</button>
       <a class="btn" id="shuf-open" target="_blank" rel="noopener" title="Open original">↗</a>
       <button class="btn" id="shuf-close" title="Close">✕</button>

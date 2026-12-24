@@ -282,6 +282,7 @@ def media_item(link_id: int):
             "likes": link.likes or 0, "tags": link.tags or "",
             "flair": link.flair or "", "ratio": link.upvote_ratio or 0,
             "jd": link.jd_status or "",
+            "thumbnail": link.thumbnail or "",
         })
     finally:
         session.close()
