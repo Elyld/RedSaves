@@ -133,3 +133,38 @@ def test_item_api_carries_thumbnail_for_backdrop(fresh_db):
         body = client.get(f"/api/media/item/{lid}").json()
     assert body["thumbnail"] == "https://example.com/t.jpg"
     assert body["author"] == "poster" and body["sub"] == "x"
+
+
+def test_feed_item_fetch_failures_not_cached_or_blank_forever(fresh_db):
+    html = _media_html()
+    # non-OK responses reject instead of caching a 404 body as an item
+    assert "if (!r.ok) throw new Error" in html
+    # render failure resets the flag so a later activation retries
+    assert html.count("delete slide.dataset.rendered") >= 1
+    assert "Could not load this item" in html
+    # open-original never points at "undefined"
+    assert "it.url || '#'" in html
+
+
+def test_feed_prunes_old_slides_and_preloads_metadata_ahead(fresh_db):
+    html = _media_html()
+    # deck/DOM stay bounded: slides >100 behind are pruned, count offset kept
+    assert "shufPrune" in html
+    assert "shufDeck.splice(0, removed)" in html
+    assert "shufPruned + shufPos" in html
+    # only the current slide preloads the whole file
+    assert "v.preload = pos === shufPos ? 'auto' : 'metadata'" in html
+
+
+def test_feed_untitled_fallback_and_title_clamp(fresh_db):
+    html = _media_html()
+    # raw-URL titles are replaced with a short sub/author/Untitled fallback
+    assert "'Untitled'" in html
+    css = CSS.read_text(encoding="utf-8")
+    assert "-webkit-line-clamp: 2" in css
+
+
+def test_readme_notes_redgifs_feed_limits():
+    readme = (CSS.parent.parent.parent.parent / "README.md").read_text(
+        encoding="utf-8")
+    assert "redgifs iframe slides have no embed" in readme

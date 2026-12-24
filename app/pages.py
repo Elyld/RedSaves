@@ -717,9 +717,10 @@ document.addEventListener('keydown', e => {
 // One item fills the screen. Swipe up/down on mobile (native scroll-snap),
 // mouse wheel or arrow keys on desktop. No next button. Only the current
 // slide and its neighbours are rendered; far slides are emptied so videos
-// stop and memory stays flat over a deck of 1000+ items. Reaching the end
-// appends a freshly shuffled copy of the deck, so the feed never runs out.
-let shufDeck = [], shufBase = [], shufPos = -1;
+// stop, and slides more than 100 behind are pruned from deck and DOM, so
+// memory stays flat over a deck of 1000+ items. Reaching the end appends
+// a freshly shuffled copy of the deck, so the feed never runs out.
+let shufDeck = [], shufBase = [], shufPos = -1, shufPruned = 0;
 let shufObserver = null, shufWheelLock = 0;
 let shufTapTimer = null, shufLastTap = 0, shufPtr = null, shufMoreLock = false;
 let shufScrubbing = false;
@@ -739,9 +740,12 @@ function shufShuffle(a) {
 }
 function shufItem(id) {
   if (shufCache[id]) return Promise.resolve(shufCache[id]);
-  return fetch('/api/media/item/' + id).then(r => r.json()).then(it => {
+  return fetch('/api/media/item/' + id).then(r => {
+    if (!r.ok) throw new Error('item ' + id + ': HTTP ' + r.status);
+    return r.json();
+  }).then(it => {
     shufCache[id] = it; return it;
-  });
+  });  // failures reject and are never cached, so a retry can succeed
 }
 function shufFeed() { return document.getElementById('shuf-feed'); }
 function shufSlideEl(pos) {
@@ -752,14 +756,19 @@ function shufPlay(v) {
   if (p) p.catch(() => { v.muted = true; v.play().catch(() => {}); });
 }
 function shufMeta(it) {
-  document.getElementById('shuf-title').textContent = it.title;
+  // untitled posts fall back to the raw URL server-side; don't show that
+  const rawTitle = it.title && it.title !== it.url
+    && !/^https?:\/\//.test(it.title) ? it.title : '';
+  document.getElementById('shuf-title').textContent = rawTitle
+    || (it.sub ? 'r/' + it.sub : '') || (it.author ? 'u/' + it.author : '')
+    || 'Untitled';
   document.getElementById('shuf-sub').innerHTML = metaBits(it);
-  document.getElementById('shuf-open').href = it.url;
+  document.getElementById('shuf-open').href = it.url || '#';
   const fb = document.getElementById('shuf-fav');
   fb.textContent = it.fav ? '★' : '☆';
   fb.classList.toggle('on', !!it.fav);
   document.getElementById('shuf-count').textContent =
-    ((shufPos % shufBase.length) + 1) + ' / ' + shufBase.length;
+    (((shufPruned + shufPos) % shufBase.length) + 1) + ' / ' + shufBase.length;
 }
 
 function shufBackdrop(it) {
@@ -816,7 +825,9 @@ function shufRenderSlide(pos) {
       v.classList.add('shuf-main');
       v.removeAttribute('controls');
       v.loop = false;
-      v.preload = 'auto';
+      // only the current slide pulls the whole file; look-ahead slides
+      // fetch metadata only (these files run 24-43 MB)
+      v.preload = pos === shufPos ? 'auto' : 'metadata';
       v.onended = () => { if (pos === shufPos) shufGo(pos + 1); };
       v.ontimeupdate = () => {
         if (pos === shufPos && !shufScrubbing) {
@@ -828,6 +839,10 @@ function shufRenderSlide(pos) {
     } else if (pos === shufPos) {
       shufProgress(null);
     }
+  }).catch(() => {
+    // reset the flag so a later activation retries instead of leaving
+    // a blank slide forever
+    delete slide.dataset.rendered;
   });
 }
 function shufBuildSlides(from, to) {
@@ -845,8 +860,28 @@ function shufExtend() {
   shufDeck = shufDeck.concat(shufShuffle(shufBase.slice()));
   shufBuildSlides(from, shufDeck.length);
 }
+function shufPrune(pos) {
+  // drop slides >100 behind from deck and DOM; returns the shifted pos
+  const keepFrom = pos - 100;
+  if (keepFrom <= 0) return pos;
+  const feed = shufFeed();
+  let removed = 0;
+  feed.querySelectorAll('.shuf-slide').forEach(s => {
+    if (+s.dataset.pos < keepFrom) {
+      if (shufObserver) shufObserver.unobserve(s);
+      s.remove(); removed++;
+    }
+  });
+  if (!removed) return pos;
+  shufDeck.splice(0, removed);
+  shufPruned += removed;
+  feed.querySelectorAll('.shuf-slide').forEach((s, idx) => { s.dataset.pos = idx; });
+  feed.scrollTop -= removed * feed.clientHeight;
+  return pos - removed;
+}
 function shufActivate(pos) {
   if (pos < 0 || pos >= shufDeck.length) return;
+  pos = shufPrune(pos);
   const changed = pos !== shufPos;
   shufPos = pos;
   // only the current slide may play
@@ -868,8 +903,15 @@ function shufActivate(pos) {
     const slide = shufSlideEl(pos);
     const v = slide ? slide.querySelector('video.shuf-main') : null;
     shufProgress(v);
+    if (v) v.preload = 'auto';
     if (v && v.paused && !v.ended) shufPlay(v);
     if (slide) shufSyncBackdrop(slide, v);
+  }).catch(() => {
+    if (pos !== shufPos) return;
+    document.getElementById('shuf-title').textContent = 'Could not load this item';
+    document.getElementById('shuf-sub').innerHTML = '';
+    document.getElementById('shuf-open').href = '#';
+    shufProgress(null);
   });
   if (changed && pos >= shufDeck.length - 3) shufExtend();
 }
@@ -885,7 +927,7 @@ function shufOpen() {
   const feed = shufFeed();
   feed.innerHTML = '';
   feed.scrollTop = 0;
-  shufPos = -1;
+  shufPos = -1; shufPruned = 0;
   if (shufObserver) shufObserver.disconnect();
   shufObserver = new IntersectionObserver(entries => {
     entries.forEach(e => {
@@ -970,7 +1012,7 @@ function shufMoreLikeThis() {
         }).catch(() => step(i + 1));
     };
     step(0);
-  });
+  }).catch(() => shufToast('Could not load this item'));
 }
 function shufInsertNext(ids) {
   const at = shufPos + 1;
@@ -1034,7 +1076,7 @@ function shufPointerEnd(e, cancelled) {
     clearTimeout(shufTapTimer); shufTapTimer = null;
     shufStarBurst(e.clientX, e.clientY);
     const id = shufDeck[shufPos];
-    shufItem(id).then(it => { if (!it.fav) toggleFav(id); });
+    shufItem(id).then(it => { if (!it.fav) toggleFav(id); }).catch(() => {});
     return;
   }
   shufLastTap = now;

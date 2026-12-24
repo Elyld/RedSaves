@@ -8,6 +8,12 @@ gives it a real history database, a dashboard, and its own scheduler.
 
 ## Changelog
 
+- **v2.17.1** — Feed audit fixes: item-fetch failures no longer cache or
+  blank a slide permanently, old slides are pruned so the deck/DOM stay
+  bounded, look-ahead slides preload metadata only, and untitled posts get
+  a short title fallback. Note: redgifs iframe slides have no embed
+  controls, tap-pause, or auto-advance in the feed, by design, so swipes
+  reach the feed instead of the embed.
 - **v2.17.0** — Feed player enhancements: double-tap to ★, progress bar
   with tap/drag seek, long-press for 2x speed, swipe right for "more like
   this" (same author/subreddit queued next), and an ambient blurred
