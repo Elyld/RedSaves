@@ -682,14 +682,13 @@ function toggleFav(id, btn) {
       });
       const it = MEDIA[lbIndex];
       if (it && it.id === id) renderLb();
+      // keep the feed overlay in sync when it is open
+      const shBox = document.getElementById('shufflebox');
+      if (shBox && !shBox.hidden && typeof shufDeck !== 'undefined' && shufDeck.length) {
+        const sit = shufCache[shufDeck[shufPos]];
+        if (sit && sit.id === id) { sit.fav = s.favorite; shufMeta(sit); }
+      }
     });
-  // keep the shuffle overlay in sync when it's open
-  const shBox = document.getElementById('shufflebox');
-  if (shBox && !shBox.hidden && typeof shufDeck !== 'undefined' && shufDeck.length) {
-    const sid = shufDeck[shufPos];
-    const sit = shufCache[sid];
-    if (sit && sit.id === id) { sit.fav = s.favorite; shufRender(sit); }
-  }
 }
 document.addEventListener('click', e => {
   const star = e.target.closest('.mstar');
@@ -714,8 +713,14 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') lbNav(1);
   if (e.key === 'ArrowLeft') lbNav(-1);
 });
-// ---- fullscreen shuffle mode ----
-let shufDeck = [], shufPos = -1;
+// ---- fullscreen vertical feed (TikTok-style shuffle) ----
+// One item fills the screen. Swipe up/down on mobile (native scroll-snap),
+// mouse wheel or arrow keys on desktop. No next button. Only the current
+// slide and its neighbours are rendered; far slides are emptied so videos
+// stop and memory stays flat over a deck of 1000+ items. Reaching the end
+// appends a freshly shuffled copy of the deck, so the feed never runs out.
+let shufDeck = [], shufBase = [], shufPos = -1;
+let shufObserver = null, shufWheelLock = 0;
 const shufCache = {};
 function shufFilters() {
   const f = document.getElementById('mediafilters');
@@ -736,52 +741,144 @@ function shufItem(id) {
     shufCache[id] = it; return it;
   });
 }
-function shufRender(it) {
-  document.getElementById('shuf-player').innerHTML = playerHTML(it);
+function shufFeed() { return document.getElementById('shuf-feed'); }
+function shufSlideEl(pos) {
+  return shufFeed().querySelector('.shuf-slide[data-pos="' + pos + '"]');
+}
+function shufPlay(v) {
+  const p = v.play();
+  if (p) p.catch(() => { v.muted = true; v.play().catch(() => {}); });
+}
+function shufMeta(it) {
   document.getElementById('shuf-title').textContent = it.title;
   document.getElementById('shuf-sub').innerHTML = metaBits(it);
   document.getElementById('shuf-open').href = it.url;
   const fb = document.getElementById('shuf-fav');
   fb.textContent = it.fav ? '★' : '☆';
   fb.classList.toggle('on', !!it.fav);
-  document.getElementById('shuf-count').textContent = (shufPos + 1) + ' / ' + shufDeck.length;
-  const v = document.querySelector('#shuf-player video');
-  if (v) v.onended = () => shufNav(1);
+  document.getElementById('shuf-count').textContent =
+    ((shufPos % shufBase.length) + 1) + ' / ' + shufBase.length;
 }
-function shufShow(pos) {
+function shufRenderSlide(pos) {
+  const slide = shufSlideEl(pos);
+  if (!slide || slide.dataset.rendered) return;
+  slide.dataset.rendered = '1';
+  shufItem(shufDeck[pos]).then(it => {
+    if (!slide.isConnected || !slide.dataset.rendered) return;
+    slide.innerHTML = playerHTML(it);
+    const v = slide.querySelector('video');
+    if (v) {
+      // feed videos: no native controls (they eat the swipe), no loop
+      // (loop would swallow the ended event that auto-advances)
+      v.removeAttribute('controls');
+      v.loop = false;
+      v.preload = 'auto';
+      v.onended = () => { if (pos === shufPos) shufGo(pos + 1); };
+      if (pos === shufPos) shufPlay(v);
+    }
+  });
+}
+function shufBuildSlides(from, to) {
+  const feed = shufFeed();
+  for (let pos = from; pos < to; pos++) {
+    const slide = document.createElement('div');
+    slide.className = 'shuf-slide';
+    slide.dataset.pos = pos;
+    feed.appendChild(slide);
+    if (shufObserver) shufObserver.observe(slide);
+  }
+}
+function shufExtend() {
+  const from = shufDeck.length;
+  shufDeck = shufDeck.concat(shufShuffle(shufBase.slice()));
+  shufBuildSlides(from, shufDeck.length);
+}
+function shufActivate(pos) {
+  if (pos < 0 || pos >= shufDeck.length) return;
+  const changed = pos !== shufPos;
   shufPos = pos;
-  shufItem(shufDeck[shufPos]).then(shufRender);
+  // only the current slide may play
+  shufFeed().querySelectorAll('.shuf-slide video').forEach(v => {
+    if (+v.closest('.shuf-slide').dataset.pos !== pos) v.pause();
+  });
+  // render current, previous, and the next two (preload ahead of the swipe)
+  for (let d = -1; d <= 2; d++) shufRenderSlide(pos + d);
+  // empty slides that fell out of the window
+  shufFeed().querySelectorAll('.shuf-slide[data-rendered]').forEach(s => {
+    if (Math.abs(+s.dataset.pos - pos) > 2) {
+      s.innerHTML = '';
+      delete s.dataset.rendered;
+    }
+  });
+  shufItem(shufDeck[pos]).then(it => {
+    if (pos !== shufPos) return;
+    shufMeta(it);
+    const slide = shufSlideEl(pos);
+    const v = slide ? slide.querySelector('video') : null;
+    if (v && v.paused && !v.ended) shufPlay(v);
+  });
+  if (changed && pos >= shufDeck.length - 3) shufExtend();
 }
-function shufNav(d) {
-  let n = shufPos + d;
-  if (n >= shufDeck.length) { shufShuffle(shufDeck); n = 0; }
-  if (n < 0) n = 0;
-  shufShow(n);
+function shufGo(pos) {
+  if (pos < 0) pos = 0;
+  while (pos >= shufDeck.length) shufExtend();
+  const slide = shufSlideEl(pos);
+  if (slide) slide.scrollIntoView({behavior: 'smooth'});
+  shufActivate(pos);
 }
 function shufOpen() {
   const box = document.getElementById('shufflebox');
+  const feed = shufFeed();
+  feed.innerHTML = '';
+  feed.scrollTop = 0;
+  shufPos = -1;
+  if (shufObserver) shufObserver.disconnect();
+  shufObserver = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting && e.intersectionRatio >= 0.6)
+        shufActivate(+e.target.dataset.pos);
+    });
+  }, {root: feed, threshold: [0.6]});
+  shufBuildSlides(0, shufDeck.length);
   box.hidden = false;
   document.body.style.overflow = 'hidden';
   const go = box.requestFullscreen || document.documentElement.requestFullscreen;
   if (go) go.call(box.requestFullscreen ? box : document.documentElement).catch(() => {});
-  shufShow(0);
+  shufActivate(0);
 }
 function shufClose() {
   document.getElementById('shufflebox').hidden = true;
-  document.getElementById('shuf-player').innerHTML = '';
+  if (shufObserver) { shufObserver.disconnect(); shufObserver = null; }
+  shufFeed().innerHTML = '';
+  shufPos = -1;
   document.body.style.overflow = '';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 document.getElementById('mshuffle').addEventListener('click', () => {
   fetch('/api/media/shuffle?' + shufFilters()).then(r => r.json()).then(s => {
     if (!s.ids || !s.ids.length) return;
+    shufBase = s.ids.slice();
     shufDeck = shufShuffle(s.ids.slice());
     for (const k of Object.keys(shufCache)) delete shufCache[k];
     shufOpen();
   });
 });
-document.getElementById('shuf-next').addEventListener('click', () => shufNav(1));
-document.getElementById('shuf-prev').addEventListener('click', () => shufNav(-1));
+// mouse wheel: one slide per gesture, not one per wheel tick
+shufFeed().addEventListener('wheel', e => {
+  e.preventDefault();
+  const now = Date.now();
+  if (now < shufWheelLock || Math.abs(e.deltaY) < 30) return;
+  shufWheelLock = now + 600;
+  shufGo(shufPos + (e.deltaY > 0 ? 1 : -1));
+}, {passive: false});
+// tap the current video to pause/resume
+shufFeed().addEventListener('click', e => {
+  if (e.target.closest('a, button')) return;
+  const slide = shufSlideEl(shufPos);
+  const v = slide ? slide.querySelector('video') : null;
+  if (!v) return;
+  if (v.paused) shufPlay(v); else v.pause();
+});
 document.getElementById('shuf-close').addEventListener('click', shufClose);
 document.getElementById('shuf-fav').addEventListener('click', () => {
   const id = shufDeck[shufPos];
@@ -791,8 +888,8 @@ document.addEventListener('keydown', e => {
   const box = document.getElementById('shufflebox');
   if (!box || box.hidden) return;
   if (e.key === 'Escape') shufClose();
-  if (e.key === 'ArrowRight') shufNav(1);
-  if (e.key === 'ArrowLeft') shufNav(-1);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') shufGo(shufPos + 1);
+  if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') shufGo(shufPos - 1);
 });
 function fillPlaylistSelect() {
   const sel = document.getElementById('lb-pl');
@@ -1050,7 +1147,7 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
     body = f"""
 <div class="mediahead">
   <h1>Media</h1>
-  <button type="button" class="btn shufflebig" id="mshuffle">🔀 Shuffle everything</button>
+  <button type="button" class="btn shufflebig" id="mshuffle">🔀 Shuffle feed</button>
 </div>
 <div class="presetchips">{''.join(_preset_chips(kind, local, fav, min_dur, days))}</div>
 <div class="presetchips tagchips">{_tag_chips(top_tags, tag)}</div>
@@ -1101,14 +1198,13 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
 </div>
 {_pagination(page, pages, q, author, subreddit, creator, fav, hide_dead, sort, kind, tag, local, min_dur, days)}
 <div id="shufflebox" class="shuf" hidden>
-  <div class="shuf-player" id="shuf-player"></div>
+  <div class="shuf-feed" id="shuf-feed"></div>
   <div class="shuf-meta">
     <h3 id="shuf-title"></h3>
     <p id="shuf-sub" class="dim"></p>
     <div class="shuf-actions">
-      <button class="btn" id="shuf-prev" title="Previous">◀</button>
       <span class="dim" id="shuf-count"></span>
-      <button class="btn" id="shuf-next" title="Next random">▶</button>
+      <span class="dim shuf-hint">swipe / scroll</span>
       <button class="btn" id="shuf-fav" title="Toggle favorite">☆</button>
       <a class="btn" id="shuf-open" target="_blank" rel="noopener" title="Open original">↗</a>
       <button class="btn" id="shuf-close" title="Close">✕</button>

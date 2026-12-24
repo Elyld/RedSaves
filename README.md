@@ -8,6 +8,12 @@ gives it a real history database, a dashboard, and its own scheduler.
 
 ## Changelog
 
+- **v2.16.0** — Shuffle mode is now a TikTok-style vertical feed: one item
+  fills the screen, swipe up/down on mobile or mouse-wheel/arrow keys on
+  desktop, no next button. Only the current slide and its neighbours are
+  rendered (the deck can be 1000+ items), videos auto-advance on end and
+  pause when swiped past, tap pauses/resumes, ★ toggle stays, and reaching
+  the end of the deck reshuffles and keeps going.
 - **v2.15.1** — Hardening from a 5k-link stress sim: stored-XSS fix (Reddit
   titles are `\u003c`-escaped in the media page's data blob), SQLite WAL mode
   (no more "database is locked" 500s when background jobs overlap browsing),
