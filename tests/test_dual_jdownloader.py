@@ -151,3 +151,24 @@ def test_detailed_send_reports_each_target(fresh_db, monkeypatch, config):
     detail = scanner.send_to_jdownloader_detailed(cfg, ["https://i.imgur.com/a.gif"])
     assert detail["accepted"] == 1
     assert detail["targets"] == [("dev", True, ""), ("pc", False, "offline")]
+
+
+# --- v.redd.it links must reach JDownloader as a manifest, not a post page ----
+def test_jd_url_rewrites_only_bare_vreddit_links():
+    assert scanner.jd_url("https://v.redd.it/h3cj2hvnb6ie1") == (
+        "https://v.redd.it/h3cj2hvnb6ie1/HLSPlaylist.m3u8")
+    assert scanner.jd_url("https://v.redd.it/abc/CMAF_1080.mp4") == (
+        "https://v.redd.it/abc/CMAF_1080.mp4")
+    assert scanner.jd_url("https://i.redd.it/x.jpg") == "https://i.redd.it/x.jpg"
+    assert scanner.jd_url("https://www.redgifs.com/watch/Abc") == (
+        "https://www.redgifs.com/watch/Abc")
+
+
+def test_batch_sent_to_jd_uses_the_manifest(fresh_db, monkeypatch, config):
+    dev = _device()
+    _fake_multi_jd(monkeypatch, {"dev": dev})
+    scanner.send_to_jdownloader(config, ["https://v.redd.it/h3cj2hvnb6ie1",
+                                         "https://i.redd.it/x.jpg"])
+    sent = dev.linkgrabber.add_links.call_args[0][0][0]["links"]
+    assert "https://v.redd.it/h3cj2hvnb6ie1/HLSPlaylist.m3u8" in sent
+    assert "https://i.redd.it/x.jpg" in sent

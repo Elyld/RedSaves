@@ -1225,6 +1225,27 @@ def mark_links(items, status: str, run_id: int | None) -> None:
 JD_PACKAGE_NAME = "RedditMedia"
 
 
+def jd_url(url: str) -> str:
+    """Rewrite a bare v.redd.it post link to its HLS manifest.
+
+    JDownloader cannot fetch ``v.redd.it/<id>``: it 302s to
+    ``reddit.com/video/<id>``, which 403s every non-browser client, and the
+    download dies as "File not found" (0 of 258 such links ever landed). The
+    manifest at ``<id>/HLSPlaylist.m3u8`` is served directly with 200 and
+    JDownloader merges it with its bundled ffmpeg.
+    """
+    try:
+        parts = urlsplit(url)
+        if (parts.hostname or "").lower() != "v.redd.it":
+            return url
+        segs = [s for s in (parts.path or "").split("/") if s]
+        if len(segs) == 1:
+            return f"https://v.redd.it/{segs[0]}/HLSPlaylist.m3u8"
+    except Exception:
+        return url
+    return url
+
+
 def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
     """Send the batch to every configured JDownloader instance.
 
@@ -1246,7 +1267,7 @@ def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
                 continue
             response = device.linkgrabber.add_links([{
                 "autostart": True,
-                "links": "\n".join(urls),
+                "links": "\n".join(jd_url(u) for u in urls),
                 "packageName": JD_PACKAGE_NAME,
                 "destinationFolder": folder
             }])
