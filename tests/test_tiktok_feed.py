@@ -168,3 +168,42 @@ def test_readme_notes_redgifs_feed_limits():
     readme = (CSS.parent.parent.parent.parent / "README.md").read_text(
         encoding="utf-8")
     assert "redgifs iframe slides have no embed" in readme
+
+
+def test_feed_reopen_starts_on_first_slide(fresh_db):
+    html = _media_html()
+    # scroll reset must happen after unhiding, or it is a no-op and the
+    # feed reopens one slide down
+    assert html.index("box.hidden = false;") < html.index("feed.scrollTop = 0;")
+    assert html.count("feed.scrollTop = 0;") == 1
+
+
+def test_feed_more_like_this_capped_and_skips_deleted(fresh_db):
+    html = _media_html()
+    assert "if (collected.length >= 8) return;" in html
+    assert "'[deleted]'" in html
+
+
+def test_feed_progress_bar_clears_action_buttons():
+    css = CSS.read_text(encoding="utf-8")
+    # meta bottom padding (2.4rem = 38px) clears the 24px progress hit area
+    assert "padding-bottom: calc(2.4rem" in css
+    assert "height: 24px; cursor: pointer" in css
+
+
+def test_feed_backdrop_never_downloads_video_twice(fresh_db):
+    html = _media_html()
+    # no second <video> element for the backdrop, and nothing plays it
+    assert '<video class="shuf-bg"' not in html
+    assert "bg.play()" not in html
+    # thumbnail image or a canvas painted from the main element instead
+    assert '<canvas class="shuf-bg"' in html
+    assert "drawImage(v, 0, 0" in html
+
+
+def test_feed_prune_before_far_jump_scroll(fresh_db):
+    html = _media_html()
+    go = html[html.index("function shufGo(pos)"):]
+    go = go[:go.index("function shufOpen()")]
+    assert go.index("shufPrune(pos, false)") < go.index("scrollIntoView")
+    assert "adjustScroll !== false" in html
