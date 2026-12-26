@@ -8,6 +8,12 @@ gives it a real history database, a dashboard, and its own scheduler.
 
 ## Changelog
 
+- **v2.19.0** — Feed zen mode: the ⤢ button (or Z) hides all chrome —
+  title/author, star, count, progress bar, toasts — leaving just the clip
+  and its ambient backdrop. A discreet corner button, Z, or Escape brings
+  it back. Gestures are unchanged in zen, and it resets off every time the
+  feed opens.
+
 - **v2.17.2** — Feed audit round 2: reopening starts on slide 1 again,
   swipe-right "more like this" is capped at 8 and ignores [deleted]
   authors, the progress bar no longer overlaps the action buttons, the

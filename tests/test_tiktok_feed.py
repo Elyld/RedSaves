@@ -207,3 +207,23 @@ def test_feed_prune_before_far_jump_scroll(fresh_db):
     go = go[:go.index("function shufOpen()")]
     assert go.index("shufPrune(pos, false)") < go.index("scrollIntoView")
     assert "adjustScroll !== false" in html
+
+
+def test_feed_zen_mode_hides_chrome(fresh_db):
+    html = _media_html()
+    # entry button in the chrome, discreet exit button left in zen
+    assert 'id="shuf-zen"' in html
+    assert 'id="shuf-zen-exit"' in html
+    assert "function shufSetZen(on)" in html
+    # keyboard: Z toggles, Escape leaves zen before it closes the feed
+    assert "shufSetZen(!shufZen)" in html
+    assert "if (shufZen) shufSetZen(false); else shufClose();" in html
+    # session-only: reset off on both open and close, never persisted
+    assert html.count("shufSetZen(false);") >= 3
+    assert "localStorage" not in html.split("shufSetZen")[1].split("}")[0]
+    css = CSS.read_text(encoding="utf-8")
+    # meta, progress, and toast all go; backdrop and gestures stay
+    assert ".shuf.zen .shuf-meta" in css
+    assert ".shuf.zen .shuf-progress" in css
+    assert ".shuf.zen .shuf-toast" in css
+    assert ".shuf-zen-exit" in css

@@ -340,3 +340,15 @@ a.taglink:hover { color: var(--accent-soft); }
   35% { opacity: 1; transform: translate(-50%, -50%) scale(1.15) rotate(4deg); }
   100% { opacity: 0; transform: translate(-50%, -65%) scale(1) rotate(0deg); }
 }
+
+/* zen mode: no chrome at all, just the clip and its backdrop */
+.shuf.zen .shuf-meta, .shuf.zen .shuf-progress, .shuf.zen .shuf-toast {
+  display: none !important;
+}
+.shuf-zen-exit {
+  position: absolute; top: calc(0.6rem + env(safe-area-inset-top));
+  right: 0.6rem; z-index: 6; opacity: 0.35; font-size: 1.1rem;
+  padding: 0.5rem 0.9rem; background: rgba(20,22,26,0.72); color: #fff;
+}
+.shuf-zen-exit:hover, .shuf-zen-exit:focus-visible { opacity: 1; }
+.shuf-zen-exit[hidden] { display: none; }
