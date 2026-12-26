@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -38,6 +39,18 @@ app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 @app.get("/api/health")
 def health():
     return {"ok": True, "app": APP_NAME, "version": VERSION}
+
+
+@app.post("/api/feed-metrics")
+async def feed_metrics(request: Request):
+    """Playback counters a client posts after each feed slide, so a phone's
+    real frame numbers show up in the server log instead of a guess."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {"raw": (await request.body()).decode("utf-8", "replace")[:400]}
+    print("FEEDMETRICS " + json.dumps(payload, separators=(",", ":"))[:800], flush=True)
+    return {"ok": True}
 
 
 def _dashboard_ctx() -> dict:

@@ -720,7 +720,7 @@ document.addEventListener('keydown', e => {
 // stop, and slides more than 100 behind are pruned from deck and DOM, so
 // memory stays flat over a deck of 1000+ items. Reaching the end appends
 // a freshly shuffled copy of the deck, so the feed never runs out.
-let shufDeck = [], shufBase = [], shufPos = -1, shufPruned = 0;
+let shufDeck = [], shufBase = [], shufQueue = [], shufPos = -1, shufPruned = 0;
 let shufObserver = null, shufWheelLock = 0;
 let shufTapTimer = null, shufLastTap = 0, shufPtr = null, shufMoreLock = false;
 let shufScrubbing = false;
@@ -785,6 +785,28 @@ function shufRestoreGrid() {
     if (src) { v.setAttribute('src', src); delete v.dataset.parkedSrc; }
     v.hidden = false;
   });
+}
+function shufReport(v, pos) {
+  // one small POST per slide: a phone's real frame numbers, in the server log
+  if (!v || !v.getVideoPlaybackQuality || v.dataset.reported) return;
+  v.dataset.reported = '1';
+  const q0 = v.getVideoPlaybackQuality();
+  setTimeout(() => {
+    if (pos !== shufPos) return;
+    const q = v.getVideoPlaybackQuality();
+    const slide = shufSlideEl(pos);
+    const bg = slide ? slide.querySelector('.shuf-bg') : null;
+    const body = {id: shufDeck[shufPos], vw: window.innerWidth, vh: window.innerHeight,
+      sw: window.screen ? window.screen.width : 0, sh: window.screen ? window.screen.height : 0,
+      frames: q.totalVideoFrames - q0.totalVideoFrames,
+      dropped: q.droppedVideoFrames - q0.droppedVideoFrames,
+      dur: Math.round(v.duration || 0), t: Math.round(v.currentTime || 0),
+      rs: v.readyState, paused: v.paused, muted: v.muted,
+      bg: bg ? bg.tagName : 'none', slides: shufFeed().querySelectorAll('.shuf-slide').length};
+    fetch('/api/feed-metrics', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)}).catch(() => {});
+  }, 4000);
 }
 function shufMeta(it) {
   // untitled posts fall back to the raw URL server-side; don't show that
@@ -877,7 +899,7 @@ function shufRenderSlide(pos) {
         }
       };
       v.onloadedmetadata = () => { if (pos === shufPos) shufProgress(v); };
-      if (pos === shufPos) shufPlay(v);
+      if (pos === shufPos) { shufPlay(v); shufReport(v, pos); }
     } else if (pos === shufPos) {
       shufProgress(null);
     }
@@ -897,14 +919,23 @@ function shufBuildSlides(from, to) {
     if (shufObserver) shufObserver.observe(slide);
   }
 }
+// The deck can hold thousands of ids, but a full-viewport slide per id is what
+// makes a phone paint one frame a second: keep only a window of slides in the
+// DOM, growing ahead of the swipe and pruning behind it.
+const SHUF_WINDOW = 24;          // slides built up front
+const SHUF_GROW = 24;            // slides appended when the window runs out
+const SHUF_KEEP_BEHIND = 12;     // slides kept behind the current one
 function shufExtend() {
-  const from = shufDeck.length;
-  shufDeck = shufDeck.concat(shufShuffle(shufBase.slice()));
-  shufBuildSlides(from, shufDeck.length);
+  // the deck mirrors the DOM 1:1; ids still to come live in shufQueue
+  const take = shufQueue.splice(0, SHUF_GROW);
+  if (!take.length) return;
+  const from = shufFeed().querySelectorAll('.shuf-slide').length;
+  shufDeck = shufDeck.concat(take);
+  shufBuildSlides(from, from + take.length);
 }
 function shufPrune(pos, adjustScroll) {
-  // drop slides >100 behind from deck and DOM; returns the shifted pos
-  const keepFrom = pos - 100;
+  // drop slides far behind from deck and DOM; returns the shifted pos
+  const keepFrom = pos - SHUF_KEEP_BEHIND;
   if (keepFrom <= 0) return pos;
   const feed = shufFeed();
   let removed = 0;
@@ -957,6 +988,7 @@ function shufActivate(pos) {
         if (pos === shufPos && v.readyState < 3 && v.paused && !v.ended)
           shufPlay(v);
       }, 1500);
+      shufReport(v, pos);
     }
     if (slide) shufSyncBackdrop(slide, v);
   }).catch(() => {
@@ -971,6 +1003,7 @@ function shufActivate(pos) {
 function shufGo(pos) {
   if (pos < 0) pos = 0;
   while (pos >= shufDeck.length) shufExtend();
+  if (pos >= shufDeck.length) pos = shufDeck.length - 1;   // queue ran dry
   // prune before scrolling, without scroll compensation: on a far jump
   // the viewport is not at the target yet, so compensating would clamp
   // scrollTop to 0 and activate the wrong item
@@ -992,7 +1025,8 @@ function shufOpen() {
         shufActivate(+e.target.dataset.pos);
     });
   }, {root: feed, threshold: [0.6]});
-  shufBuildSlides(0, shufDeck.length);
+  shufDeck = [];
+  shufExtend();   // one window's worth of slides, the rest stays queued
   box.hidden = false;
   // reset only once visible: while display:none the feed has no layout
   // box, scrollTop=0 is a no-op, and reopening restores the old offset
@@ -1019,7 +1053,8 @@ document.getElementById('mshuffle').addEventListener('click', () => {
   fetch('/api/media/shuffle?' + shufFilters()).then(r => r.json()).then(s => {
     if (!s.ids || !s.ids.length) return;
     shufBase = s.ids.slice();
-    shufDeck = shufShuffle(s.ids.slice());
+    shufQueue = shufShuffle(s.ids.slice());
+    shufDeck = [];
     for (const k of Object.keys(shufCache)) delete shufCache[k];
     shufOpen();
   });
