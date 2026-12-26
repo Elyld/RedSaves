@@ -724,6 +724,19 @@ let shufDeck = [], shufBase = [], shufQueue = [], shufPos = -1, shufPruned = 0;
 let shufObserver = null, shufWheelLock = 0;
 let shufTapTimer = null, shufLastTap = 0, shufPtr = null, shufMoreLock = false;
 let shufScrubbing = false;
+let shufZen = false;
+// Zen mode: hide every piece of chrome (meta/title/author, star, count,
+// progress/seek bar, toasts) so only the clip and its ambient backdrop
+// show. Session-only and off on every open: a discreet corner button is
+// the one control left visible, because revealing the title on a tap
+// would defeat the point. Gestures are untouched in zen (tap pause,
+// double-tap star, hold 2x, swipe-right more-like-this all still work);
+// the 2x badge and star burst stay, they identify nothing.
+function shufSetZen(on) {
+  shufZen = !!on;
+  document.getElementById('shufflebox').classList.toggle('zen', shufZen);
+  document.getElementById('shuf-zen-exit').hidden = !shufZen;
+}
 const shufCache = {};
 function shufFilters() {
   const f = document.getElementById('mediafilters');
@@ -1047,6 +1060,7 @@ function shufOpen() {
     });
   }, {root: feed, threshold: [0.6]});
   shufDeck = [];
+  shufSetZen(false);
   shufExtend();   // one window's worth of slides, the rest stays queued
   box.hidden = false;
   // reset only once visible: while display:none the feed has no layout
@@ -1062,6 +1076,7 @@ function shufOpen() {
   shufActivate(0);
 }
 function shufClose() {
+  shufSetZen(false);
   document.getElementById('shufflebox').hidden = true;
   if (shufObserver) { shufObserver.disconnect(); shufObserver = null; }
   shufFeed().innerHTML = '';
@@ -1252,6 +1267,8 @@ shufFeed().addEventListener('contextmenu', e => e.preventDefault());
   bar.addEventListener('pointercancel', done);
 })();
 document.getElementById('shuf-close').addEventListener('click', shufClose);
+document.getElementById('shuf-zen').addEventListener('click', () => shufSetZen(true));
+document.getElementById('shuf-zen-exit').addEventListener('click', () => shufSetZen(false));
 document.getElementById('shuf-fav').addEventListener('click', () => {
   const id = shufDeck[shufPos];
   if (id != null) toggleFav(id);
@@ -1259,7 +1276,9 @@ document.getElementById('shuf-fav').addEventListener('click', () => {
 document.addEventListener('keydown', e => {
   const box = document.getElementById('shufflebox');
   if (!box || box.hidden) return;
-  if (e.key === 'Escape') shufClose();
+  if (e.key === 'Escape') { if (shufZen) shufSetZen(false); else shufClose(); }
+  if ((e.key === 'z' || e.key === 'Z') && !e.metaKey && !e.ctrlKey && !e.altKey)
+    shufSetZen(!shufZen);
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') shufGo(shufPos + 1);
   if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') shufGo(shufPos - 1);
 });
@@ -1588,6 +1607,7 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
   <div id="shuf-rate" class="shuf-rate" hidden>2x</div>
   <div id="shuf-toast" class="shuf-toast"></div>
   <div id="shuf-burst" class="shuf-burst">★</div>
+  <button class="btn shuf-zen-exit" id="shuf-zen-exit" title="Exit zen mode (Z)" hidden>⤢</button>
   <div id="shuf-progress" class="shuf-progress" hidden>
     <span id="shuf-time" class="shuf-time"></span>
     <div class="shuf-progress-track"><div id="shuf-progress-fill"></div></div>
@@ -1597,9 +1617,10 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
     <p id="shuf-sub" class="dim"></p>
     <div class="shuf-actions">
       <span class="dim" id="shuf-count"></span>
-      <span class="dim shuf-hint">double-tap ★ · hold 2x · swipe → more</span>
+      <span class="dim shuf-hint">double-tap ★ · hold 2x · swipe → more · Z zen</span>
       <button class="btn" id="shuf-fav" title="Toggle favorite">☆</button>
       <a class="btn" id="shuf-open" target="_blank" rel="noopener" title="Open original">↗</a>
+      <button class="btn" id="shuf-zen" title="Zen mode: hide all chrome (Z)">⤢</button>
       <button class="btn" id="shuf-close" title="Close">✕</button>
     </div>
   </div>
