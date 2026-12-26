@@ -752,8 +752,39 @@ function shufSlideEl(pos) {
   return shufFeed().querySelector('.shuf-slide[data-pos="' + pos + '"]');
 }
 function shufPlay(v) {
+  // mobile browsers refuse an unmuted programmatic play(); mute and retry, then
+  // fall back to a full load() (a refused play() can leave the element parked)
   const p = v.play();
-  if (p) p.catch(() => { v.muted = true; v.play().catch(() => {}); });
+  if (p) p.catch(() => {
+    v.muted = true;
+    const again = v.play();
+    if (again) again.catch(() => {
+      try { v.load(); } catch (err) {}
+      setTimeout(() => {
+        const late = v.play();
+        if (late) late.catch(() => { if (v.closest('.shuf-slide')) shufToast('Tap to play'); });
+      }, 250);
+    });
+  });
+}
+// the grid page keeps ~45 <video> cards behind the feed; mobile browsers cap
+// concurrent media elements, so new feed videos would never start until those
+// are released. Park them on open, put them back on close.
+function shufShedGrid() {
+  document.querySelectorAll('.mgrid .mprev video').forEach(v => {
+    v.dataset.parkedSrc = v.getAttribute('src') || '';
+    v.pause();
+    v.removeAttribute('src');
+    try { v.load(); } catch (err) {}
+    v.hidden = true;
+  });
+}
+function shufRestoreGrid() {
+  document.querySelectorAll('.mgrid .mprev video').forEach(v => {
+    const src = v.dataset.parkedSrc;
+    if (src) { v.setAttribute('src', src); delete v.dataset.parkedSrc; }
+    v.hidden = false;
+  });
 }
 function shufMeta(it) {
   // untitled posts fall back to the raw URL server-side; don't show that
@@ -899,11 +930,14 @@ function shufActivate(pos) {
   shufFeed().querySelectorAll('.shuf-slide video').forEach(v => {
     if (+v.closest('.shuf-slide').dataset.pos !== pos) v.pause();
   });
-  // render current, previous, and the next two (preload ahead of the swipe)
-  for (let d = -1; d <= 2; d++) shufRenderSlide(pos + d);
+  // render current, previous, and the next one or two (preload ahead of the
+  // swipe); narrow screens get a shorter look-ahead so we never hold more
+  // media elements than a phone will start
+  const ahead = window.innerWidth < 700 ? 1 : 2;
+  for (let d = -1; d <= ahead; d++) shufRenderSlide(pos + d);
   // empty slides that fell out of the window
   shufFeed().querySelectorAll('.shuf-slide[data-rendered]').forEach(s => {
-    if (Math.abs(+s.dataset.pos - pos) > 2) {
+    if (Math.abs(+s.dataset.pos - pos) > ahead) {
       s.innerHTML = '';
       delete s.dataset.rendered;
     }
@@ -916,6 +950,14 @@ function shufActivate(pos) {
     shufProgress(v);
     if (v) v.preload = 'auto';
     if (v && v.paused && !v.ended) shufPlay(v);
+    if (v) {
+      // a phone that refuses the first play() can take a moment to allow a
+      // muted start; nudge it once rather than leaving a black slide
+      setTimeout(() => {
+        if (pos === shufPos && v.readyState < 3 && v.paused && !v.ended)
+          shufPlay(v);
+      }, 1500);
+    }
     if (slide) shufSyncBackdrop(slide, v);
   }).catch(() => {
     if (pos !== shufPos) return;
@@ -959,12 +1001,16 @@ function shufOpen() {
   document.body.style.overflow = 'hidden';
   const go = box.requestFullscreen || document.documentElement.requestFullscreen;
   if (go) go.call(box.requestFullscreen ? box : document.documentElement).catch(() => {});
+  // free the grid's media elements first: a phone will not start a new video
+  // while the 45 cards behind the feed still hold theirs
+  shufShedGrid();
   shufActivate(0);
 }
 function shufClose() {
   document.getElementById('shufflebox').hidden = true;
   if (shufObserver) { shufObserver.disconnect(); shufObserver = null; }
   shufFeed().innerHTML = '';
+  shufRestoreGrid();
   shufPos = -1;
   document.body.style.overflow = '';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
