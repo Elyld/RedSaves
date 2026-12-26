@@ -888,7 +888,18 @@ function shufRenderSlide(pos) {
       // (loop would swallow the ended event that auto-advances)
       v.classList.add('shuf-main');
       v.removeAttribute('controls');
+      // no autoplay attribute: playerHTML ships one, and a look-ahead slide
+      // that keeps it silently plays from 0 behind the current video, so the
+      // next slide is already at 23 s when you swipe to it
+      v.removeAttribute('autoplay');
       v.loop = false;
+      if (pos !== shufPos) {
+        // remember where it stood, so a slide that advanced while it waited
+        // can be spotted on activation without punishing a legitimate resume
+        slide.dataset.pendingT = String(v.currentTime || 0);
+        v.pause();
+        v.onplay = () => { if (pos !== shufPos) v.pause(); };
+      }
       // only the current slide pulls the whole file; look-ahead slides
       // fetch metadata only (these files run 24-43 MB)
       v.preload = pos === shufPos ? 'auto' : 'metadata';
@@ -978,6 +989,16 @@ function shufActivate(pos) {
     shufMeta(it);
     const slide = shufSlideEl(pos);
     const v = slide ? slide.querySelector('video.shuf-main') : null;
+    if (v && slide) {
+      // a slide that advanced while it waited behind the current one must
+      // start at 0; one that was simply paused where we left it resumes
+      if (slide.dataset.pendingT !== undefined) {
+        const was = parseFloat(slide.dataset.pendingT) || 0;
+        delete slide.dataset.pendingT;
+        v.onplay = null;
+        if (v.currentTime > was + 1) v.currentTime = 0;
+      }
+    }
     shufProgress(v);
     if (v) v.preload = 'auto';
     if (v && v.paused && !v.ended) shufPlay(v);
