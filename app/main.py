@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import and_, desc, func, or_
 
+from app import faststart as faststart_mod
 from app import pages, scheduler
 from app import scanner as scan_mod
 from app import stats
@@ -358,6 +359,24 @@ def media_file(link_id: int):
         return FileResponse(str(full))
     finally:
         session.close()
+
+
+@app.post("/media/faststart")
+def media_faststart():
+    """Remux every local mp4 whose index sits behind the media data."""
+    if not faststart_mod.run_pass():
+        raise HTTPException(status_code=409, detail="already running")
+    return RedirectResponse(url="/media", status_code=303)
+
+
+@app.get("/api/faststart-status")
+def api_faststart_status():
+    return faststart_mod.status()
+
+
+@app.get("/api/faststart-available")
+def api_faststart_available():
+    return {"ok": faststart_mod.available()}
 
 
 @app.post("/media/scan-files")

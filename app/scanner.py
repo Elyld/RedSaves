@@ -785,6 +785,15 @@ def _run_filescan() -> None:
     finally:
         _filescan_progress["running"] = False
     log_info(f"Local file scan finished: {_filescan_progress['matched']} matched.")
+    if _filescan_progress["matched"]:
+        # fresh downloads land in whatever state reddit/redgifs shipped them;
+        # a tail-indexed mp4 plays only after a full download, so make them
+        # streamable while they are being matched, not when Josh opens one
+        try:
+            from app import faststart
+            faststart.run_pass()
+        except Exception as exc:      # noqa: BLE001 - a scan must never die here
+            log_error(f"Faststart pass could not start: {exc}")
 
 
 def run_enrich(config: ScanConfig | None = None) -> bool:

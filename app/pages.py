@@ -1489,6 +1489,8 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
         tools += (f'<div class="infobox"><p>📁 Matching local files… '
                   f'<span id="fs-counts">{fs_state.get("processed", 0)}/'
                   f'{fs_state.get("total", 0)}, {fs_state.get("matched", 0)} matched</span></p></div>')
+    tools += '<div class="infobox" id="fst-box" hidden><p>🎬 Making videos streamable… ' \
+             '<span id="fst-counts"></span></p></div>'
     tools += """
 <script>
 (function () {
@@ -1501,13 +1503,22 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
       ['/api/filescan-status', 'fs-counts',
        s => s.processed + '/' + s.total + ', ' + s.matched + ' matched'],
       ['/api/jdsync-status', 'jd-counts',
-       s => s.processed + '/' + s.total + ', ' + s.done + ' done, ' + s.failed + ' failed']
+       s => s.processed + '/' + s.total + ', ' + s.done + ' done, ' + s.failed + ' failed'],
+      ['/api/faststart-status', 'fst-counts',
+       s => s.checked + '/' + s.total + ', ' + s.converted + ' made streamable' +
+            (s.failed ? ', ' + s.failed + ' failed' : '') + (s.note ? ' — ' + s.note : '')]
     ];
     var waiting = jobs.length, anyRunning = false, anyBox = false;
     jobs.forEach(function (job) {
       fetch(job[0]).then(r => r.json()).then(s => {
         var el = document.getElementById(job[1]);
-        if (el) { anyBox = true; el.textContent = job[2](s); if (s.running) anyRunning = true; }
+        if (el) {
+          el.textContent = job[2](s);
+          // only a running job counts, so a permanently-present box does not
+          // make the page reload itself every 5 s
+          if (s.running) { anyBox = true; anyRunning = true; }
+          if (el.parentElement) el.parentElement.hidden = !s.running;
+        }
       }).catch(() => {}).finally(() => {
         if (--waiting === 0 && anyBox && !anyRunning) { clearInterval(iv); location.reload(); }
       });
@@ -1555,6 +1566,9 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
   </form>
   <form method="post" action="/media/scan-files">
     <button type="submit" class="btn"{" disabled" if fs_state.get("running") else ""}>📁 Scan local files</button>
+  </form>
+  <form method="post" action="/media/faststart">
+    <button type="submit" class="btn">🎬 Make videos streamable</button>
   </form>
   <form method="post" action="/media/sync-jd">
     <button type="submit" class="btn"{" disabled" if jd_state.get("running") else ""}>🔄 Sync JD status</button>

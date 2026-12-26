@@ -19,6 +19,8 @@ from app import scanner
 logger = logging.getLogger(__name__)
 
 JOB_IDS = ("redsave-scan-1", "redsave-scan-2")
+FASTSTART_JOB_ID = "redsave-faststart"
+FASTSTART_HOUR, FASTSTART_MINUTE = 4, 10   # after the 20:00 scan settles
 K_TIME_1 = "scan_time_1"
 K_TIME_2 = "scan_time_2"
 DEFAULT_TIME_1 = "08:00"
@@ -48,7 +50,7 @@ def _parse_time(raw: str | None, default: str) -> tuple[int, int]:
 def schedule_from_settings() -> None:
     """(Re)arm both daily scans from the current settings. Call on startup and
     whenever the schedule settings change."""
-    for job_id in JOB_IDS:
+    for job_id in JOB_IDS + (FASTSTART_JOB_ID,):
         if scheduler.get_job(job_id):
             scheduler.remove_job(job_id)
     times = [
@@ -61,11 +63,22 @@ def schedule_from_settings() -> None:
             misfire_grace_time=3600, coalesce=True,
         )
         logger.info("RedSaves scan scheduled daily at %02d:%02d", hour, minute)
+    scheduler.add_job(
+        _faststart_job, CronTrigger(hour=FASTSTART_HOUR, minute=FASTSTART_MINUTE),
+        id=FASTSTART_JOB_ID, misfire_grace_time=3600, coalesce=True,
+    )
+
+
+def _faststart_job() -> None:
+    """Safety net: catch anything the post-scan pass missed (a failed remux,
+    a file added by hand, a rescan of an older library)."""
+    from app import faststart
+    faststart.run_pass()
 
 
 def next_run_times() -> list[str]:
     out = []
-    for job_id in JOB_IDS:
+    for job_id in JOB_IDS + (FASTSTART_JOB_ID,):
         job = scheduler.get_job(job_id)
         if job and job.next_run_time:
             out.append(job.next_run_time.strftime("%Y-%m-%d %H:%M"))
