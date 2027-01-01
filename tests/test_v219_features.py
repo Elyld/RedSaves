@@ -336,3 +336,68 @@ def test_repush_job_is_scheduled(fresh_db, monkeypatch):
     monkeypatch.setattr(scheduler, "_parse_time", lambda raw, default: (0, 0))
     scheduler.schedule_from_settings()
     assert scheduler.REPUSH_JOB_ID in fake.jobs
+
+
+# --- numeric-slug redgifs URLs ---------------------------------------------
+# redgifs migrated old posts to word slugs: /watch/861625276655198089 resolves
+# to AggravatingReliableAquaticleech.mp4. Nothing in the stored URL resembles
+# the file, so the known filename is the only thing that can match it — and
+# without that the nightly resend would re-download it forever.
+NUMERIC_URL = "https://www.redgifs.com/watch/861625276655198089"
+NUMERIC_NAME = "2025-11-26_rmhardco - aggravatingreliableaquaticleech.mp4"
+
+
+def test_link_keys_add_the_word_slug():
+    assert scanner._link_keys(NUMERIC_URL) == ["861625276655198089"]
+    assert scanner._link_keys(NUMERIC_URL, NUMERIC_NAME) == [
+        "861625276655198089",
+        "2025-11-26_rmhardco - aggravatingreliableaquaticleech",
+    ]
+
+
+def test_match_local_finds_a_numeric_slug_by_its_known_filename(tmp_path):
+    landed = tmp_path / NUMERIC_NAME
+    landed.write_bytes(b"x" * 100)
+    indexed = scanner._indexed_media(tmp_path)
+
+    assert scanner._match_local(scanner._link_keys(NUMERIC_URL), indexed)[0] is None
+    assert scanner._match_local(scanner._link_keys(NUMERIC_URL, NUMERIC_NAME),
+                                indexed)[0] == landed
+
+
+def test_filescan_matches_a_numeric_slug_link(fresh_db, tmp_path, monkeypatch):
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / NUMERIC_NAME).write_bytes(b"x" * 100)
+    monkeypatch.setenv("MEDIA_DIR", str(media))
+
+    session = fresh_db.get_session()
+    try:
+        row = _row(session, NUMERIC_URL)
+        row.jd_filename = NUMERIC_NAME
+        session.commit()
+    finally:
+        session.close()
+
+    scanner.run_filescan()
+
+    session = fresh_db.get_session()
+    try:
+        assert session.query(Link).first().local_file == NUMERIC_NAME
+    finally:
+        session.close()
+
+
+def test_candidates_skip_a_link_whose_file_already_landed(fresh_db, tmp_path):
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / NUMERIC_NAME).write_bytes(b"x" * 100)
+    session = fresh_db.get_session()
+    try:
+        row = _row(session, NUMERIC_URL)
+        row.jd_filename = NUMERIC_NAME
+        session.commit()
+        got = scanner._repush_candidates(session, {}, scanner._indexed_media(media))
+    finally:
+        session.close()
+    assert got == []

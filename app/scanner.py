@@ -757,6 +757,52 @@ def get_filescan_progress() -> dict:
     return dict(_filescan_progress)
 
 
+def _indexed_media(root: Path) -> list:
+    """[(lowercased stem, full path, size)] for every media file under root."""
+    indexed = []
+    for dirpath, _, filenames in os.walk(root):
+        for fn in filenames:
+            if Path(fn).suffix.lower() not in MEDIA_EXTS:
+                continue
+            full = Path(dirpath) / fn
+            try:
+                size = full.stat().st_size
+            except OSError:
+                continue
+            if size > 0:
+                indexed.append((fn.rsplit(".", 1)[0].lower(), full, size))
+    return indexed
+
+
+def _match_local(keys, indexed):
+    """The largest indexed file whose stem contains one of the keys.
+
+    ``jd_filename`` carries the redgifs word-slug, which is the only key that
+    works for the numeric-ID watch URLs (``/watch/861625276655198089``) — the
+    file lands named ``... - aggravatingreliableaquaticleech.mp4`` and nothing in
+    the stored URL resembles it."""
+    keys = [k for k in keys if k]
+    if not keys:
+        return None, -1
+    best, best_size = None, -1
+    for stem, full, size in indexed:
+        if any(k in stem for k in keys):
+            if size > best_size:
+                best, best_size = full, size
+    return best, best_size
+
+
+def _link_keys(url, jd_filename=None) -> list:
+    """Match keys for a stored link: the URL's own key plus the word slug the
+    redgifs API gave us, when it is known."""
+    keys = list(media_keys(url))
+    if jd_filename:
+        stem = Path(jd_filename).stem.lower()
+        if stem and stem not in keys:
+            keys.append(stem)
+    return keys
+
+
 def run_filescan() -> bool:
     """Index downloaded video files and match them to links. Background."""
     if not _filescan_lock.acquire(blocking=False):
@@ -778,32 +824,16 @@ def _run_filescan() -> None:
             log_error(f"Local file scan: MEDIA_DIR {root} is not a directory — "
                       f"mount the downloads folder there.")
             return
-        indexed = []
-        for dirpath, _, filenames in os.walk(root):
-            for fn in filenames:
-                if Path(fn).suffix.lower() not in MEDIA_EXTS:
-                    continue
-                full = Path(dirpath) / fn
-                try:
-                    size = full.stat().st_size
-                except OSError:
-                    continue
-                if size > 0:
-                    indexed.append((fn.rsplit(".", 1)[0].lower(), full, size))
+        indexed = _indexed_media(root)
         log_info(f"Local file scan: {len(indexed)} media file(s) under {root}.")
         links = _all_links()
         _filescan_progress["total"] = len(links)
         session = get_session()
         try:
             for link_id, url in links:
-                keys = [k for k in media_keys(url) if k]
-                best = None
-                best_size = -1
-                for stem, full, size in indexed:
-                    if any(k in stem for k in keys):
-                        if size > best_size:
-                            best, best_size = full, size
                 row = session.query(Link).filter(Link.id == link_id).first()
+                want = getattr(row, "jd_filename", "") if row is not None else ""
+                best, _size = _match_local(_link_keys(url, want), indexed)
                 if row is not None and best is not None:
                     try:
                         row.local_file = str(best.relative_to(root))
@@ -1553,13 +1583,14 @@ def _run_jd_sync() -> None:
     try:
         try:
             for link_id, url in links:
+                row = session.query(Link).filter(Link.id == link_id).first()
                 state = jd_urls.get(url)
                 if state is None:
-                    for k in media_keys(url):
+                    fill = getattr(row, "jd_filename", "") if row is not None else ""
+                    for k in _link_keys(url, fill):
                         state = key_map.get(k)
                         if state:
                             break
-                row = session.query(Link).filter(Link.id == link_id).first()
                 if row is not None and state:
                     row.jd_status = state
                     if state == 'done':
@@ -1607,10 +1638,11 @@ def run_repush_missing(config: ScanConfig | None = None) -> bool:
     return True
 
 
-def _repush_candidates(session, jd_state: dict) -> list:
-    """Rows with no local file that RedSaves has verified alive and that
-    JDownloader is not already working on."""
-    verified = (session.query(Link.id, Link.url)
+def _repush_candidates(session, jd_state: dict, indexed=None) -> list:
+    """Rows with no local file that RedSaves has verified alive, that
+    JDownloader is not already working on, and whose file is not already on
+    disk (a landed download may simply not be matched yet)."""
+    verified = (session.query(Link.id, Link.url, Link.jd_filename)
                 .filter(or_(Link.local_file == "", Link.local_file.is_(None)))
                 .filter(Link.alive.is_(True))
                 .filter(Link.checked_at.is_not(None))
@@ -1619,16 +1651,24 @@ def _repush_candidates(session, jd_state: dict) -> list:
     for url, state in jd_state.items():
         for k in media_keys(url):
             key_state.setdefault(k, state)
+    if indexed is None:
+        try:
+            indexed = _indexed_media(media_dir())
+        except OSError:
+            indexed = []
     out = []
-    for link_id, url in verified:
+    for link_id, url, jd_filename in verified:
+        keys = _link_keys(url, jd_filename)
         state = jd_state.get(url)
         if state is None:
-            for k in media_keys(url):
+            for k in keys:
                 state = key_state.get(k)
                 if state:
                     break
         if state in ("done", "downloading", "queued"):
             continue
+        if _match_local(keys, indexed)[0] is not None:
+            continue        # already downloaded, just not indexed yet
         out.append((link_id, url))
     return out
 
