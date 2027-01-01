@@ -56,7 +56,17 @@ def init_db() -> None:
     _ensure_local_file_column()
     _ensure_deep_data_columns()
     _ensure_v213_columns()
+    _ensure_jd_filename_column()
     migrate_legacy_history()
+
+
+def _ensure_jd_filename_column() -> None:
+    """Add links.jd_filename to databases created before v2.19.0."""
+    cols = [c["name"] for c in inspect(_engine).get_columns("links")]
+    if "jd_filename" not in cols:
+        with _engine.begin() as conn:
+            conn.execute(text("ALTER TABLE links ADD COLUMN jd_filename TEXT DEFAULT ''"))
+        logger.info("added links.jd_filename column")
 
 
 def _ensure_author_column() -> None:

@@ -28,7 +28,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -555,10 +555,34 @@ def _redgifs_token():
     return _rg_token
 
 
+def _rg_canonical_name(gif) -> str:
+    """The filename JDownloader's redgifs plugin would have used:
+    ``<YYYY-MM-DD>_<creator> - <slug>.mp4`` (the date is the gif's own
+    creation date, not the day it was saved)."""
+    slug = (gif.get('id') or '').strip()
+    if not slug:
+        return ""
+    user = (gif.get('userName') or '').strip()
+    day = ""
+    try:
+        day = datetime.fromtimestamp(int(gif.get('createDate')),
+                                     timezone.utc).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OSError):
+        day = ""
+    if day and user:
+        stem = f"{day}_{user} - {slug}"
+    elif user:
+        stem = f"{user} - {slug}"
+    else:
+        stem = day or slug
+    return f"{stem}.mp4"
+
+
 def _redgifs_lookup(slug):
     """(alive, size, creator, details) via the redgifs API. alive=None when
     unknown (API hiccup) — the row is left alone rather than false-flagged.
-    details carries whatever else the API returned: tags, views, likes."""
+    details carries whatever else the API returned: tags, views, likes, plus
+    ``direct`` (the HD mp4 URL JDownloader should fetch) and ``filename``."""
     global _rg_token
     token = _redgifs_token()
     if not token:
@@ -569,11 +593,15 @@ def _redgifs_lookup(slug):
                          timeout=REQUEST_TIMEOUT)
         if r.status_code == 200:
             gif = (r.json() or {}).get('gif') or {}
+            urls = gif.get('urls') or {}
             details = {
                 "tags": [t for t in (gif.get('tags') or []) if t],
                 "views": gif.get('views'),
                 "likes": gif.get('likes'),
                 "duration": gif.get('duration'),
+                "direct": urls.get('hd') or urls.get('sd') or "",
+                "filename": _rg_canonical_name(gif),
+                "slug": gif.get('id') or "",
             }
             return True, None, (gif.get('userName') or ''), details
         if r.status_code == 404:
@@ -656,6 +684,10 @@ def _run_link_check() -> None:
                     tags = details.get("tags") or []
                     if tags:
                         row.tags = ", ".join(tags[:20])
+                    if details.get("filename"):
+                        # the redgifs API tells us the library filename now, so
+                        # a later push never has to look it up again
+                        row.jd_filename = details["filename"]
                     if details.get("duration"):
                         try:
                             row.duration = int(float(details["duration"]))
@@ -1255,6 +1287,84 @@ def jd_url(url: str) -> str:
     return url
 
 
+def _rg_slug(url):
+    """redgifs slug for a watch/ifr URL, else None."""
+    try:
+        p = urlsplit(url)
+        host = (p.hostname or "").lower()
+        segs = [s for s in (p.path or "").split("/") if s]
+        if host in ("redgifs.com", "www.redgifs.com", "v3.redgifs.com") \
+                and len(segs) >= 2 and segs[0] in ("watch", "ifr"):
+            return segs[1]
+    except Exception:
+        pass
+    return None
+
+
+def jd_push_entries(urls, name_for=None) -> list:
+    """[(original_url, push_url, wanted_filename)] for JDownloader.
+
+    redgifs links are resolved to the direct mp4 and given a library filename:
+    JDownloader's redgifs crawler fails whole batches with "Host problem?" and
+    then holds the link dead forever (linkcrawlerretry can only answer
+    ERROR_FILE_NOT_FOUND), so handing it a watch page loses live media. A direct
+    media URL never touches that crawler; the filename restores the naming the
+    plugin would have produced. ``name_for`` maps a stored URL to a filename
+    RedSaves already knows, saving a lookup.
+    """
+    entries = []
+    for url in urls:
+        slug = _rg_slug(url)
+        if not slug:
+            entries.append((url, jd_url(url), None))
+            continue
+        alive, _size, _creator, details = _redgifs_lookup(slug)
+        direct = (details or {}).get("direct") or ""
+        name = (details or {}).get("filename") or ""
+        if not name and name_for:
+            name = name_for(url) or ""
+        if alive and direct:
+            entries.append((url, direct, name))
+        else:
+            # unknown or dead: still send the watch link, JDownloader decides
+            entries.append((url, jd_url(url), name or None))
+    return entries
+
+
+def _rename_grabbed(device, names: dict, attempts: int = 24,
+                    delay: float = 0.5) -> int:
+    """Rename just-added links to their library filename, while they are still
+    in the LinkGrabber. JDownloader only accepts a rename there — once a link
+    reaches the download list its name is fixed — so this must run before the
+    package is moved."""
+    remaining = dict(names)
+    renamed = 0
+    for _ in range(attempts):
+        try:
+            grabbed = device.linkgrabber.query_links() or []
+        except Exception as e:  # noqa: BLE001 - a rename must never kill the send
+            log_error(f"JD rename: linkgrabber query failed: {e}")
+            break
+        for link in grabbed:
+            url = link.get("url") or ""
+            want = remaining.get(url)
+            if not want:
+                continue
+            try:
+                device.linkgrabber.rename_link(link.get("uuid"), want)
+                renamed += 1
+            except Exception as e:  # noqa: BLE001
+                log_error(f"JD rename failed for {want[:50]}: {e}")
+            remaining.pop(url, None)
+        if not remaining:
+            break
+        time.sleep(delay)
+    if remaining:
+        log_error(f"JD rename: {len(remaining)} link(s) left the LinkGrabber "
+                  f"before they could be renamed")
+    return renamed
+
+
 def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
     """Send the batch to every configured JDownloader instance.
 
@@ -1265,6 +1375,10 @@ def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
     instance that already has the files.
     """
     results = []
+    urls = list(urls)
+    entries = jd_push_entries(urls)
+    push_urls = [push for _orig, push, _name in entries]
+    names = {push: name for _orig, push, name in entries if name}
     for device_name, folder in config.jd_targets():
         try:
             api = Myjdapi()
@@ -1276,11 +1390,15 @@ def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
                 continue
             response = device.linkgrabber.add_links([{
                 "autostart": True,
-                "links": "\n".join(jd_url(u) for u in urls),
+                "links": "\n".join(push_urls),
                 "packageName": JD_PACKAGE_NAME,
                 "destinationFolder": folder
             }])
             log_info(f"Links sent to JDownloader ({device_name}): {response}")
+            if names:
+                renamed = _rename_grabbed(device, names)
+                log_info(f"Renamed {renamed}/{len(names)} link(s) to their "
+                         f"library filenames on {device_name}.")
             # autostart in addLinks is unreliable: JDownloader parks the links
             # in LinkGrabber regardless. Move our package(s) to the download
             # list so they start downloading immediately.
@@ -1290,7 +1408,8 @@ def send_to_jdownloader_detailed(config: ScanConfig, urls) -> dict:
             log_error(f"Error sending links to JDownloader ({device_name}): {e}")
             results.append((device_name, False, str(e) or e.__class__.__name__))
     accepted = sum(1 for _, ok, _ in results if ok)
-    return {"requested": len(urls), "accepted": accepted, "targets": results}
+    return {"requested": len(urls), "accepted": accepted, "targets": results,
+            "entries": entries}
 
 
 def send_to_jdownloader(config: ScanConfig, urls) -> int:
@@ -1459,6 +1578,126 @@ def _run_jd_sync() -> None:
         api.disconnect()
     except Exception:
         pass
+
+
+# --- Resend links that never landed --------------------------------------------
+
+_repush_lock = threading.Lock()
+_repush_progress = {"running": False, "candidates": 0, "sent": 0,
+                    "skipped": 0, "note": ""}
+
+REPUSH_LIMIT = 400
+REPUSH_CHUNK = 25
+
+
+def get_repush_progress() -> dict:
+    return dict(_repush_progress)
+
+
+def run_repush_missing(config: ScanConfig | None = None) -> bool:
+    """Background: re-send every verified-live link that has no local file.
+    Returns False when one is already running."""
+    if not _repush_lock.acquire(blocking=False):
+        log_info("Repush skipped: another repush is already running.")
+        return False
+    try:
+        _run_repush_missing(config)
+    finally:
+        _repush_lock.release()
+    return True
+
+
+def _repush_candidates(session, jd_state: dict) -> list:
+    """Rows with no local file that RedSaves has verified alive and that
+    JDownloader is not already working on."""
+    verified = (session.query(Link.id, Link.url)
+                .filter(or_(Link.local_file == "", Link.local_file.is_(None)))
+                .filter(Link.alive.is_(True))
+                .filter(Link.checked_at.is_not(None))
+                .order_by(Link.id).all())
+    key_state = {}
+    for url, state in jd_state.items():
+        for k in media_keys(url):
+            key_state.setdefault(k, state)
+    out = []
+    for link_id, url in verified:
+        state = jd_state.get(url)
+        if state is None:
+            for k in media_keys(url):
+                state = key_state.get(k)
+                if state:
+                    break
+        if state in ("done", "downloading", "queued"):
+            continue
+        out.append((link_id, url))
+    return out
+
+
+def _run_repush_missing(config: ScanConfig | None) -> None:
+    global _repush_progress
+    _repush_progress = {"running": True, "candidates": 0, "sent": 0,
+                        "skipped": 0, "note": ""}
+    config = config or ScanConfig.from_env()
+    if config is None:
+        _repush_progress.update(running=False, note="JDownloader credentials missing")
+        log_error("Repush: JDownloader credentials missing.")
+        return
+    try:
+        jd_state = {}
+        try:
+            api = Myjdapi()
+            api.connect(config.email, config.password)
+            device = api.get_device(config.device_name)
+            if device:
+                jd_state = _jd_state_map(device)
+            try:
+                api.disconnect()
+            except Exception:
+                pass
+        except Exception as e:  # noqa: BLE001 - a blind repush still beats none
+            log_error(f"Repush: could not read JDownloader state: {e}")
+        session = get_session()
+        try:
+            todo = _repush_candidates(session, jd_state)
+            _repush_progress["candidates"] = len(todo)
+            if not todo:
+                _repush_progress["note"] = "nothing missing"
+                log_info("Repush: nothing missing.")
+                return
+            if len(todo) > REPUSH_LIMIT:
+                log_info(f"Repush: {len(todo)} candidates, capping at {REPUSH_LIMIT}.")
+                todo = todo[:REPUSH_LIMIT]
+            sent = 0
+            for start in range(0, len(todo), REPUSH_CHUNK):
+                chunk = todo[start:start + REPUSH_CHUNK]
+                urls = [u for _i, u in chunk]
+                detail = send_to_jdownloader_detailed(config, urls)
+                if not detail.get("accepted"):
+                    _repush_progress["note"] = "JDownloader refused the batch"
+                    log_error(f"Repush: batch of {len(urls)} refused: "
+                              f"{detail.get('targets')}")
+                    break
+                names = {orig: name for orig, _push, name in
+                         detail.get("entries") or [] if name}
+                now = datetime.now()
+                for link_id, url in chunk:
+                    row = session.query(Link).filter(Link.id == link_id).first()
+                    if row is None:
+                        continue
+                    row.sent_at = now
+                    row.status = "sent"
+                    wanted = names.get(url)
+                    if wanted and not row.jd_filename:
+                        row.jd_filename = wanted
+                session.commit()
+                sent += len(chunk)
+                _repush_progress["sent"] = sent
+            log_info(f"Repush finished: {sent} link(s) re-sent, "
+                     f"{_repush_progress['candidates']} candidate(s).")
+        finally:
+            session.close()
+    finally:
+        _repush_progress["running"] = False
 
 
 # --- Pushover -----------------------------------------------------------------

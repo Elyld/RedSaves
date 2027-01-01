@@ -203,6 +203,7 @@ def media(q: str = Query(default=""), author: str = Query(default=""),
             linkcheck=scan_mod.get_linkcheck_progress(),
             filescan=scan_mod.get_filescan_progress(),
             jdsync=scan_mod.get_jdsync_progress(),
+            repush=scan_mod.get_repush_progress(),
             playlists=session.query(Playlist).order_by(Playlist.name).all(),
             dupe_count=len(scan_mod.find_dupe_groups_cached()),
             dead_count=session.query(func.count(Link.id))
@@ -407,6 +408,24 @@ def media_sync_jd():
 @app.get("/api/jdsync-status")
 def api_jdsync_status():
     return scan_mod.get_jdsync_progress()
+
+
+@app.post("/media/resend-missing")
+def media_resend_missing():
+    """Re-send every verified-live link that has no local file, in the
+    background. JDownloader drops links silently (its redgifs crawler answers
+    "Host problem?" and keeps the link dead), so missing files are the only
+    signal that a send did not land."""
+    if scan_mod._repush_lock.locked():
+        raise HTTPException(status_code=409, detail="already running")
+    thread = threading.Thread(target=scan_mod.run_repush_missing, daemon=True)
+    thread.start()
+    return RedirectResponse(url="/media", status_code=303)
+
+
+@app.get("/api/repush-status")
+def api_repush_status():
+    return scan_mod.get_repush_progress()
 
 
 @app.get("/api/stash/lookup")

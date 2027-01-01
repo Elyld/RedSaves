@@ -1391,7 +1391,7 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
                kind="all", page=1, pages=1, total=0,
                tag="", local=0, min_dur=0, days=0, top_tags=(),
                enrich=None, linkcheck=None, filescan=None, jdsync=None,
-               playlists=(), dupe_count=0, dead_count=0) -> str:
+               repush=None, playlists=(), dupe_count=0, dead_count=0) -> str:
     """Media center: filterable video grid + lightbox player."""
     cards = []
     js_items = []
@@ -1467,7 +1467,12 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
     lc_state = linkcheck or {}
     fs_state = filescan or {}
     jd_state = jdsync or {}
+    rp_state = repush or {}
     tools = ""
+    if rp_state.get("running"):
+        tools += (f'<div class="infobox"><p>📤 Resending missing links… '
+                  f'<span id="rp-counts">{rp_state.get("sent", 0)}/'
+                  f'{rp_state.get("candidates", 0)} sent</span></p></div>')
     if jd_state.get("running"):
         tools += (f'<div class="infobox"><p>🔄 Syncing JDownloader status… '
                   f'<span id="jd-counts">{jd_state.get("processed", 0)}/'
@@ -1504,6 +1509,8 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
        s => s.processed + '/' + s.total + ', ' + s.matched + ' matched'],
       ['/api/jdsync-status', 'jd-counts',
        s => s.processed + '/' + s.total + ', ' + s.done + ' done, ' + s.failed + ' failed'],
+      ['/api/repush-status', 'rp-counts',
+       s => s.sent + '/' + s.candidates + ' sent' + (s.note ? ' — ' + s.note : '')],
       ['/api/faststart-status', 'fst-counts',
        s => s.checked + '/' + s.total + ', ' + s.converted + ' made streamable' +
             (s.failed ? ', ' + s.failed + ' failed' : '') + (s.note ? ' — ' + s.note : '')]
@@ -1572,6 +1579,9 @@ def media_page(links, q="", author="", subreddit="", creator="", fav=0,
   </form>
   <form method="post" action="/media/sync-jd">
     <button type="submit" class="btn"{" disabled" if jd_state.get("running") else ""}>🔄 Sync JD status</button>
+  </form>
+  <form method="post" action="/media/resend-missing">
+    <button type="submit" class="btn"{" disabled" if rp_state.get("running") else ""}>📤 Resend missing</button>
   </form>
   <a class="btn" href="/dupes">🧹 Dupes{f' ({dupe_count})' if dupe_count else ''}</a>
   <a class="btn" href="/graveyard">🪦 Graveyard{f' ({dead_count})' if dead_count else ''}</a>

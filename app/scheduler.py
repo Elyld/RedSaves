@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 JOB_IDS = ("redsave-scan-1", "redsave-scan-2")
 FASTSTART_JOB_ID = "redsave-faststart"
 FASTSTART_HOUR, FASTSTART_MINUTE = 4, 10   # after the 20:00 scan settles
+# JDownloader silently drops links (its redgifs crawler answers "Host problem?"
+# and the link stays dead), so once a day re-send anything still without a file
+# — half an hour before faststart, so the fresh downloads get remuxed too.
+REPUSH_JOB_ID = "redsave-repush"
+REPUSH_HOUR, REPUSH_MINUTE = 3, 40
 K_TIME_1 = "scan_time_1"
 K_TIME_2 = "scan_time_2"
 DEFAULT_TIME_1 = "08:00"
@@ -50,7 +55,7 @@ def _parse_time(raw: str | None, default: str) -> tuple[int, int]:
 def schedule_from_settings() -> None:
     """(Re)arm both daily scans from the current settings. Call on startup and
     whenever the schedule settings change."""
-    for job_id in JOB_IDS + (FASTSTART_JOB_ID,):
+    for job_id in JOB_IDS + (FASTSTART_JOB_ID, REPUSH_JOB_ID):
         if scheduler.get_job(job_id):
             scheduler.remove_job(job_id)
     times = [
@@ -67,6 +72,19 @@ def schedule_from_settings() -> None:
         _faststart_job, CronTrigger(hour=FASTSTART_HOUR, minute=FASTSTART_MINUTE),
         id=FASTSTART_JOB_ID, misfire_grace_time=3600, coalesce=True,
     )
+    scheduler.add_job(
+        _repush_job, CronTrigger(hour=REPUSH_HOUR, minute=REPUSH_MINUTE),
+        id=REPUSH_JOB_ID, misfire_grace_time=3600, coalesce=True,
+    )
+    logger.info("RedSaves repush of missing links scheduled daily at %02d:%02d",
+                REPUSH_HOUR, REPUSH_MINUTE)
+
+
+def _repush_job() -> None:
+    """Daily safety net: anything RedSaves verified alive but JDownloader never
+    delivered gets sent again."""
+    thread = threading.Thread(target=scanner.run_repush_missing, daemon=True)
+    thread.start()
 
 
 def _faststart_job() -> None:
@@ -78,7 +96,7 @@ def _faststart_job() -> None:
 
 def next_run_times() -> list[str]:
     out = []
-    for job_id in JOB_IDS + (FASTSTART_JOB_ID,):
+    for job_id in JOB_IDS + (FASTSTART_JOB_ID, REPUSH_JOB_ID):
         job = scheduler.get_job(job_id)
         if job and job.next_run_time:
             out.append(job.next_run_time.strftime("%Y-%m-%d %H:%M"))

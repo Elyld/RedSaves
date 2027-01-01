@@ -49,6 +49,11 @@ class Link(Base):
     flair = Column(String(128), default="")
     upvote_ratio = Column(Float, nullable=True)
     jd_status = Column(String(16), default="")  # done|downloading|queued|failed
+    # v2.19.0: the filename JDownloader should give this file. RedSaves hands
+    # JDownloader the direct media URL for redgifs (its redgifs crawler breaks
+    # for weeks at a time and poisons links permanently), which skips the
+    # plugin's "date_creator - slug" naming — so the name is computed here.
+    jd_filename = Column(Text, default="")
 
 
 class Playlist(Base):
