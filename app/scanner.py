@@ -604,7 +604,8 @@ def _redgifs_lookup(slug):
                 "slug": gif.get('id') or "",
             }
             return True, None, (gif.get('userName') or ''), details
-        if r.status_code == 404:
+        if r.status_code in (404, 410):
+            # 410 Gone is what redgifs answers for a deleted gif
             return False, None, None, {}
         if r.status_code == 401:
             _rg_token = None  # expired; next link re-auths

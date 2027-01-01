@@ -78,6 +78,16 @@ def test_api_hiccup_still_pushes_the_watch_page(monkeypatch):
     assert push == "https://www.redgifs.com/watch/x" and name is None
 
 
+def test_deleted_gif_is_reported_dead(monkeypatch):
+    """redgifs answers 410 Gone for a deleted gif, not 404."""
+    monkeypatch.setattr(scanner, "_rg_token", "tok")
+    resp = Mock()
+    resp.status_code = 410
+    monkeypatch.setattr(scanner.requests, "get", lambda *a, **k: resp)
+    alive, _size, _creator, details = scanner._redgifs_lookup("gone")
+    assert alive is False and details == {}
+
+
 def test_other_hosts_keep_the_old_rewrite(monkeypatch):
     _live(monkeypatch)
     entries = scanner.jd_push_entries(["https://v.redd.it/abc", "https://i.redd.it/x.jpg"])
